@@ -77,7 +77,7 @@ export const listCompetitorsInput = z.object({
 });
 
 export const getBaselineInput = z.object({
-  competitor: z.string().min(1).describe("Competitor ID (e.g. comp_nexaflow) or name (e.g. NexaFlow)."),
+  competitor: z.string().min(1).describe("Competitor ID (e.g. comp_langfuse) or name (e.g. Langfuse)."),
 });
 
 export const fetchLivePageInput = z.object({

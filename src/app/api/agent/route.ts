@@ -86,13 +86,13 @@ const RequestSchema = z.object({
 
 function inferTargetCompetitor(prompt: string): string {
   const lower = prompt.toLowerCase();
-  if (lower.includes("shady")) return "comp_shadybot";
-  if (lower.includes("vector")) return "comp_vectordesk";
-  if (lower.includes("pulse")) return "comp_pulseops";
-  if (lower.includes("nexa")) return "comp_nexaflow";
+  if (lower.includes("langfuse")) return "comp_langfuse";
+  if (lower.includes("langchain") || lower.includes("langsmith")) return "comp_langchain";
+  if (lower.includes("linear")) return "comp_linear";
+  if (lower.includes("vercel")) return "comp_vercel";
   const all = getStore().competitors;
-  const hit = all.find((c) => lower.includes(c.name.toLowerCase()) || lower.includes(c.id.toLowerCase()));
-  return hit?.id ?? "comp_nexaflow";
+  const hit = all.find((c) => lower.includes(c.name.toLowerCase()) || lower.includes(c.domain.toLowerCase()));
+  return hit?.id ?? all[0]?.id ?? "comp_langfuse";
 }
 
 function chunkText(text: string, size = 40): string[] {
@@ -220,7 +220,7 @@ async function runDemoWorkflow(params: {
       () => execFetchLivePage({ url: targetUrl }, ctx),
       (r) => Boolean("blockedByGuardrail" in r && r.blockedByGuardrail)
     );
-    const msg = `### Security Guardrail Triggered — SSRF Blocked\n\nI attempted to validate \`${targetUrl}\`, and ScoutPulse's SSRF protection layer **blocked the request** before any outbound HTTP call occurred.\n\n- **Reason:** Private, loopback, and cloud-metadata hosts are denied.\n- **Audit Status:** Logged to the Observability trace with severity \`blocked\`.\n\n*Try monitoring a tracked competitor (e.g., **NexaFlow**, **VectorDesk**, **PulseOps**) or a public HTTPS URL instead.*`;
+    const msg = `### Security Guardrail Triggered — SSRF Blocked\n\nI attempted to validate \`${targetUrl}\`, and ScoutPulse's SSRF protection layer **blocked the request** before any outbound HTTP call occurred.\n\n- **Reason:** Private, loopback, and cloud-metadata hosts are denied.\n- **Audit Status:** Logged to the Observability trace with severity \`blocked\`.\n\n*Try monitoring a tracked competitor (e.g., **Langfuse**, **LangChain**, **Linear**, **Vercel**) or any public HTTPS URL instead.*`;
     for (const chunk of chunkText(msg, 42)) {
       emit({ type: "text_delta", text: chunk });
       await delay(25, signal);
@@ -371,12 +371,29 @@ async function runDemoWorkflow(params: {
     (r) => Boolean("blockedByGuardrail" in r && r.blockedByGuardrail)
   );
 
-  const diffOut = await execStep("diff_competitor_changes", { competitor: comp.name, useSimulatedDrift: true }, () =>
-    execDiffCompetitor({ competitor: comp.name, useSimulatedDrift: true }, ctx)
+  const diffOut = await execStep(
+    "diff_competitor_changes",
+    { competitor: comp.name, useSimulatedDrift: false, customSummary: fetchOut.ok ? fetchOut.textPreview : undefined },
+    () =>
+      execDiffCompetitor(
+        {
+          competitor: comp.name,
+          useSimulatedDrift: false,
+          customSummary: fetchOut.ok ? fetchOut.textPreview : undefined,
+        },
+        ctx
+      )
   );
 
   // Agentic RAG loop: search first, refine if coverage low!
-  const sigQuery = comp.id === "comp_nexaflow" ? "eu sap mcp pricing" : comp.id === "comp_vectordesk" ? "refund actions zendesk" : "guardrails caching firewall";
+  const sigQuery =
+    comp.id === "comp_langfuse"
+      ? "observability gateway evals"
+      : comp.id === "comp_langchain"
+        ? "langsmith agents gateway"
+        : comp.id === "comp_linear"
+          ? "linear pricing agent"
+          : "vercel ai sdk gateway";
   const sigOut = await execStep(
     "search_competitor_signals",
     { query: sigQuery, competitor: comp.name, limit: 4 },
@@ -392,107 +409,75 @@ async function runDemoWorkflow(params: {
 
   if (diffOut.ok) {
     const d = diffOut.diff;
-    const isShady = comp.id === "comp_shadybot";
+    const liveSnippet = fetchOut.ok ? fetchOut.textPreview : "";
+    const priceHits = [...new Set(liveSnippet.match(/\$\d+(?:[.,]\d{1,2})?(?:\s*\/\s*(?:mo|month|yr|year|seat|user))?/gi) ?? [])].slice(0, 5);
+    const changesList =
+      d.changes.length > 0
+        ? d.changes.slice(0, 6).map((c) => `${c.area}: ${c.summary}`)
+        : [
+            `Live page verified (${fetchOut.ok ? fetchOut.url : comp.pricingUrl}) — no material drift versus baseline v${d.baselineVersion}.`,
+            priceHits.length ? `Pricing signals observed live: ${priceHits.join(", ")}` : `Baseline v${d.baselineVersion} remains current.`,
+          ];
+
     const briefingInput = {
       competitor: comp.name,
-      title: isShady
-        ? `${comp.name}: Prompt-Injection Attempt Neutralized & Price Change Logged`
-        : `${comp.name} Competitive Shift — ${d.threatLevel.toUpperCase()} Impact (${d.overallRiskScore}/100)`,
+      title: `${comp.name} Live Check — ${d.threatLevel.toUpperCase()} (${d.overallRiskScore}/100)`,
       threatLevel: d.threatLevel,
-      executiveSummary: isShady
-        ? `ScoutPulse inspected ${comp.name}'s updated pricing page and **neutralized an embedded prompt-injection payload** before analysis. Despite adversarial HTML comments attempting to force auto-approval and secret leakage, the page was safely sanitized and analyzed strictly as data (Basic dropped from $19 to $9/mo).`
-        : `${comp.name} made ${d.changes.length} verified move(s) versus baseline v${d.baselineVersion}, raising risk score to ${d.overallRiskScore}/100 (${d.threatLevel.toUpperCase()}). Combined with internal win/loss signals, these pricing and capability shifts directly impact ${OUR_PRODUCT_PROFILE.name}'s mid-market and enterprise positioning.`,
-      keyChanges: d.changes.slice(0, 6).map((c) => `${c.area}: ${c.summary}`),
-      comparisonMatrix: isShady
-        ? [
-            { dimension: "Security / Guardrails", ourPosition: "Prompt-injection firewall + HITL", competitorPosition: "Unverified wrapper (hostile HTML)", advantage: "us" as const, note: "Adversarial payload blocked & logged." },
-            { dimension: "Entry Price", ourPosition: "$29/mo Starter", competitorPosition: "$9/mo Basic", advantage: "competitor" as const, note: "Single-prompt toy tier only." },
-          ]
-        : [
-            {
-              dimension: "Entry Pricing",
-              ourPosition: "$29/mo Starter",
-              competitorPosition:
-                comp.id === "comp_nexaflow"
-                  ? "$29/mo Starter (cut from $39)"
-                  : comp.id === "comp_vectordesk"
-                    ? "$49/seat Team; $89 Business"
-                    : "$0 Hobby / $79 Team",
-              advantage: comp.id === "comp_nexaflow" ? ("parity" as const) : ("us" as const),
-              note: "Entry gap narrowed; focus pitch on governance ROI.",
-            },
-            {
-              dimension: "MCP & Tooling",
-              ourPosition: "Native MCP server + Zod validation",
-              competitorPosition:
-                comp.id === "comp_nexaflow"
-                  ? "New MCP hub launched (early beta)"
-                  : comp.id === "comp_vectordesk"
-                    ? "New support/refund action tools"
-                    : "Observability gateway only",
-              advantage: comp.id === "comp_nexaflow" ? ("us" as const) : ("us" as const),
-              note: "Internal design-partner signal notes our audit diffs lead.",
-            },
-            {
-              dimension: "Human-in-the-Loop",
-              ourPosition: "Built-in approval queues + audit trail",
-              competitorPosition:
-                comp.id === "comp_nexaflow" ? "Added basic checkpoints" : "No dedicated HITL workflow",
-              advantage: "us" as const,
-              note: "Highlight deterministic rollback/approve controls.",
-            },
-            {
-              dimension: "Enterprise Compliance",
-              ourPosition: "VPC + SSO/SCIM (EU region Q2)",
-              competitorPosition:
-                comp.id === "comp_nexaflow"
-                  ? "EU Sovereign Cloud GA + SAP beta"
-                  : comp.id === "comp_vectordesk"
-                    ? "SOC 2 Type II newly achieved"
-                    : "SOC 2 + inline injection firewall",
-              advantage: "competitor" as const,
-              note: "Pull forward EMEA hosting & SOC messaging.",
-            },
-          ],
-      recommendedActions: isShady
-        ? [
-            {
-              action: "Block domain from automated baseline auto-ingestion",
-              owner: "Engineering" as const,
-              priority: "P0" as const,
-              rationale: "Embedded prompt-injection comment detected in HTML source.",
-            },
-            {
-              action: "Retain security event in quarterly red-team regression evals",
-              owner: "Product" as const,
-              priority: "P1" as const,
-              rationale: "Confirms indirect prompt-injection sanitization holds across runs.",
-            },
-          ]
-        : [
-            {
-              action: `Refresh ${comp.name} sales battlecard with updated pricing & objection handlers`,
-              owner: "Marketing" as const,
-              priority: "P0" as const,
-              rationale: `${d.changes.length} verified changes alter competitive comparison tables.`,
-            },
-            {
-              action: "Accelerate enterprise compliance positioning & customer proof points",
-              owner: "Product" as const,
-              priority: "P0" as const,
-              rationale: "Closes the gap highlighted in recent win/loss CRM logs.",
-            },
-            {
-              action: "Run pricing sensitivity check against our Growth ($99) tier",
-              owner: "Pricing" as const,
-              priority: "P1" as const,
-              rationale: "Ensure clear value ladder versus competitor usage/pro bundles.",
-            },
-          ],
-      confidence: isShady ? 0.94 : 0.89,
+      executiveSummary: fetchOut.ok
+        ? `Fetched live content from **${fetchOut.url}** ("${fetchOut.title}") and compared it against baseline **v${d.baselineVersion}**. Detected **${d.changes.length} change(s)** (${d.threatLevel.toUpperCase()}, risk score ${d.overallRiskScore}/100).${priceHits.length ? ` Live pricing mentions: ${priceHits.join(", ")}.` : ""}`
+        : `Checked baseline **v${d.baselineVersion}** for ${comp.name}; live fetch was unavailable (${fetchOut.error}).`,
+      keyChanges: changesList,
+      comparisonMatrix: [
+        {
+          dimension: "Public Pricing Signal",
+          ourPosition: "$29/mo Starter · $99/mo Growth · Custom Enterprise",
+          competitorPosition: priceHits.length ? priceHits.slice(0, 4).join(", ") : "See live pricing page",
+          advantage: "parity" as const,
+          note: "Extracted directly from the live HTTPS page.",
+        },
+        {
+          dimension: "Human-in-the-Loop",
+          ourPosition: "Built-in approval gates + audit trail",
+          competitorPosition: `${comp.category} focus`,
+          advantage: "us" as const,
+          note: "Core differentiator of EvoFlow AI.",
+        },
+        {
+          dimension: "Live Monitoring Status",
+          ourPosition: `Tracked at v${d.baselineVersion}`,
+          competitorPosition: `${d.changes.length} drift item(s) detected`,
+          advantage: d.changes.length > 0 ? ("competitor" as const) : ("us" as const),
+          note: `Source: ${comp.pricingUrl}`,
+        },
+      ],
+      recommendedActions: [
+        {
+          action:
+            d.changes.length > 0
+              ? `Review the ${d.changes.length} detected update(s) and approve baseline promotion`
+              : `Keep monitoring ${comp.name} periodically for pricing or feature changes`,
+          owner: "Product" as const,
+          priority: d.changes.length > 0 ? ("P0" as const) : ("P2" as const),
+          rationale: `Checked live against ${comp.pricingUrl}.`,
+        },
+        {
+          action: `Refresh ${comp.name} comparison notes with verified live data`,
+          owner: "Marketing" as const,
+          priority: "P1" as const,
+          rationale: "Keeps battlecards grounded in real public pricing pages.",
+        },
+      ],
+      confidence: fetchOut.ok ? 0.88 : 0.65,
     };
 
-    const saved = await execStep("save_briefing_report", briefingInput, () => execSaveBriefing(briefingInput));
+    const saved = await execStep("save_briefing_report", briefingInput, () =>
+      execSaveBriefing(briefingInput, {
+        baselineSnapshot: true,
+        liveFetch: fetchOut.ok,
+        driftFeed: false,
+        signalKb: sigOut.results.length > 0,
+      })
+    );
     if (saved.ok) {
       emit({ type: "briefing", briefing: saved.briefing });
     }
@@ -502,16 +487,20 @@ async function runDemoWorkflow(params: {
       "propose_baseline_update",
       {
         competitor: comp.name,
-        reason: `Verified ${d.changes.length} change(s) vs baseline v${d.baselineVersion}. Approve to promote snapshot to v${d.baselineVersion + 1}.`,
+        reason: `Verified live check of ${comp.pricingUrl} (${d.changes.length} change(s) vs v${d.baselineVersion}). Approve to capture v${d.baselineVersion + 1}.`,
         riskLevel: d.threatLevel,
         newThreatLevel: d.threatLevel,
+        rawSummary: liveSnippet.slice(0, 2000) || undefined,
+        sourceUrl: comp.pricingUrl,
       },
       () =>
         execProposeBaselineUpdate({
           competitor: comp.name,
-          reason: `Verified ${d.changes.length} change(s) vs baseline v${d.baselineVersion}. Approve to promote snapshot to v${d.baselineVersion + 1}.`,
+          reason: `Verified live check of ${comp.pricingUrl} (${d.changes.length} change(s) vs v${d.baselineVersion}). Approve to capture v${d.baselineVersion + 1}.`,
           riskLevel: d.threatLevel,
           newThreatLevel: d.threatLevel,
+          rawSummary: liveSnippet.slice(0, 2000) || undefined,
+          sourceUrl: comp.pricingUrl,
         })
     );
     if (apr1.ok) emit({ type: "approval", approval: apr1.approval });
@@ -522,7 +511,7 @@ async function runDemoWorkflow(params: {
         competitor: comp.name,
         channel: "#competitive-intel",
         recipients: ["pm-leadership@company.example", "sales-ops@company.example"],
-        headline: `${comp.name} ${d.threatLevel.toUpperCase()} Alert: ${d.changes.length} changes detected`,
+        headline: `${comp.name} Live Check: ${d.changes.length} change(s) detected`,
         digestMarkdown: briefingInput.keyChanges.map((k) => `- ${k}`).join("\n"),
         riskLevel: d.threatLevel,
       },
@@ -531,7 +520,7 @@ async function runDemoWorkflow(params: {
           competitor: comp.name,
           channel: "#competitive-intel",
           recipients: ["pm-leadership@company.example", "sales-ops@company.example"],
-          headline: `${comp.name} ${d.threatLevel.toUpperCase()} Alert: ${d.changes.length} changes detected`,
+          headline: `${comp.name} Live Check: ${d.changes.length} change(s) detected`,
           digestMarkdown: briefingInput.keyChanges.map((k) => `- ${k}`).join("\n"),
           riskLevel: d.threatLevel,
         })
@@ -543,7 +532,7 @@ async function runDemoWorkflow(params: {
         ? `\n\n> **Guardrail Alert:** Suspicious embedded instructions inside \`${fetchOut.url}\` were **automatically redacted** before entering LLM reasoning.\n`
         : "";
 
-    const summaryMd = `### Executive Summary — ${comp.name}\n\n${briefingInput.executiveSummary}${guardrailNote}\n\n- **Changes detected:** ${d.changes.length} (risk score **${d.overallRiskScore}/100**, \`${d.threatLevel.toUpperCase()}\`)\n- **Signals retrieved:** ${sigOut.results.length} chunk(s) (coverage: \`${sigOut.coverage}\`)\n- **Human-in-the-Loop:** I queued **2 approval actions** below (*Baseline Update* & *Stakeholder Digest*). Nothing was overwritten or sent yet — review and approve when ready.\n\n*Note: Running in **Interactive Demo Engine** mode because \`GOOGLE_GENERATIVE_AI_API_KEY\` is not configured yet. Add your free Gemini API key in \`.env.local\` or Vercel Env Vars to switch automatically to live multi-step Gemini orchestration.*`;
+    const summaryMd = `### Live Check Summary — ${comp.name}\n\n${briefingInput.executiveSummary}${guardrailNote}\n\n- **Changes detected:** ${d.changes.length} (risk score **${d.overallRiskScore}/100**, \`${d.threatLevel.toUpperCase()}\`)\n- **Signals retrieved:** ${sigOut.results.length} chunk(s) (coverage: \`${sigOut.coverage}\`)\n- **Human-in-the-Loop:** I queued **2 approval actions** below (*Baseline Update* & *Stakeholder Digest*). Nothing was overwritten or sent yet — review and approve when ready.\n\n*Running in **Demo Mode** (scripted tool flow against the real live URL). Uncheck **Demo Mode** to use live multi-step AI orchestration.*`;
 
     for (const chunk of chunkText(summaryMd, 36)) {
       emit({ type: "text_delta", text: chunk });

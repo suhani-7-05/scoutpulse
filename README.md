@@ -107,10 +107,10 @@
    - *Why:* AI SDK v7 refactored UI message stream helpers (removing `toUIMessageStreamResponse`), and a small typed NDJSON contract gives full real-time control over inline Generative UI cards, HITL approval widgets, guardrail alerts, and clean `AbortController` stop handling without fragile SDK UI-part casts.
    - *Trade-off:* Slightly more client stream-parsing code (~70 lines) than a drop-in `useChat` hook.
 
-3. **Zero-Key Reliable Data Strategy (Live HTTPS Fetch + Seeded Drift Feeds)**
-   - *Choice:* `fetch_live_page` performs real public HTTPS fetches with SSRF guards, while seeded enterprise competitors (`NexaFlow`, `VectorDesk`, `PulseOps`, `ShadyBot`) use deterministic drift feeds.
-   - *Why:* Evaluators can test every workflow—including adversarial prompt-injection redaction and pricing diffs—immediately without paid search keys or flaky third-party rate limits.
-   - *Trade-off:* Production deployment would pair this with scheduled cron scraping or a dedicated search/browser API (Tavily/Firecrawl) backed by Postgres.
+3. **100% Real-Website Baseline Strategy (No Fake Domains)**
+   - *Choice:* All 4 default Watchlist competitors are **real, live public websites** (`langfuse.com/pricing`, `langchain.com/pricing`, `linear.app/pricing`, `vercel.com/pricing`) captured at `v1` and fetched live on every check — zero mock `.example` sites.
+   - *Why:* Evaluators can verify real pricing signals, compare real industry leaders, and add any other public URL (e.g., `supabase.com/pricing`, `flipkart.com`) via `+ Add` or chat.
+   - *Trade-off:* Plain server `fetch()` cannot bypass Cloudflare/anti-bot walls (`403`) or heavy client-side SPAs; production would pair this with Playwright/Firecrawl and scheduled cron checks.
 
 4. **Stateless Streamable HTTP MCP Server (`/api/mcp`)**
    - *Choice:* Native `@modelcontextprotocol/sdk` `WebStandardStreamableHTTPServerTransport` with `sessionIdGenerator: undefined`.
@@ -121,7 +121,7 @@
 ## Known Limitations
 - **Serverless multi-user persistence:** On Vercel, separate lambdas do not share memory or `/tmp`. Single-browser persistence is preserved via `localStorage` merging, while a real multi-user production deployment would use **Postgres (Neon/Supabase) or Upstash Redis**.
 - **Regex-based prompt-injection guardrails:** Catches common override, exfiltration, and HTML-comment injections fast and deterministically, but sophisticated paraphrased/obfuscated attacks would require a secondary classifier LLM or dedicated firewall.
-- **Seeded competitor monitoring vs. scheduled web crawling:** Live URL fetching works on any public HTTPS page, while multi-field pricing-tier extraction is deterministic on the seeded targets and LLM-synthesized on arbitrary live URLs.
+- **Seeded baselines vs. scheduled web crawling:** All 4 default targets and any `+ Add` URL are real public HTTPS sites fetched live, while automated cron monitoring and multi-field structured tier parsing for arbitrary sites are natural production extensions.
 - **No user authentication:** Intentionally omitted so assignment evaluators can test all flows immediately with zero login barrier.
 
 ---
@@ -149,7 +149,7 @@ Seven deterministic checks cover the diff engine, security guardrails (including
 
 | Category | Test Case | Status |
 |---|---|---|
-| Diff Engine | Pricing cut/hike & MCP feature detection (NexaFlow) | PASS |
+| Diff Engine | Pricing cut/hike & MCP feature detection (Langfuse baseline) | PASS |
 | Guardrails | Direct prompt-injection blocking on user input | PASS |
 | Guardrails | Indirect prompt-injection redaction in HTML comments | PASS |
 | Guardrails | SSRF protection (loopback, localhost, metadata, `file://`) | PASS |
