@@ -57,7 +57,7 @@ export function BriefingCard({ briefing }: { briefing: BriefingReport }) {
             <thead className="bg-slate-800/70 text-slate-400">
               <tr>
                 <th className="px-3 py-2 font-medium">Dimension</th>
-                <th className="px-3 py-2 font-medium">EvoFlow AI (Us)</th>
+                <th className="px-3 py-2 font-medium">n8n (Reference)</th>
                 <th className="px-3 py-2 font-medium">{briefing.competitorName}</th>
                 <th className="px-3 py-2 font-medium">Position</th>
               </tr>

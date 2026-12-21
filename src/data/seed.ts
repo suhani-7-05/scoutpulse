@@ -1,23 +1,25 @@
 import { Competitor, CompetitorSnapshot, SignalChunk } from "../lib/types";
 
 export const OUR_PRODUCT_PROFILE = {
-  name: "EvoFlow AI (Our Reference Product)",
-  category: "Enterprise Agentic Workflow Platform",
+  name: "n8n",
+  website: "https://n8n.io/pricing/",
+  category: "AI Workflow Automation & Agent Platform",
   pricing: [
-    { name: "Starter", monthlyPriceUsd: 29, summary: "3 active agents, 5k runs/mo, community support" },
-    { name: "Growth", monthlyPriceUsd: 99, summary: "15 active agents, 50k runs/mo, MCP connectors, tracing" },
-    { name: "Enterprise", monthlyPriceUsd: null, summary: "Unlimited agents, SSO/SCIM, VPC deploy, custom SLAs" },
+    { name: "Starter", monthlyPriceEur: 20, summary: "Billed annually · 2.5K workflow executions/mo, unlimited users/steps, Agents, MCP & AI nodes, 1,600 Assistant credits/mo, 1 shared project" },
+    { name: "Pro", monthlyPriceEur: 50, summary: "Billed annually · 10K executions/mo, 3 shared projects, up to 50 concurrent executions, 7 days insights, 9,600 Assistant credits/mo, metric-based evaluations" },
+    { name: "Business (Self-hosted)", monthlyPriceEur: 667, summary: "Billed annually · 40K executions/mo, 6 shared projects, SSO/LDAP, 30 days insights, queue mode, Git version control" },
+    { name: "Enterprise", monthlyPriceEur: null, summary: "Custom (Hosted or Self-hosted) · Unlimited shared projects, 200+ concurrent executions, 365 days insights, external secret store, log streaming, dedicated SLA" },
   ],
   strengths: [
-    "Native MCP tool server & client orchestration",
-    "Built-in human-in-the-loop approval gates",
-    "Transparent step-level observability & token budgets",
-    "Multi-model routing (Gemini / OpenAI / Anthropic / Grok / Groq)",
+    "Unlimited users, workflows, and steps — priced per workflow execution",
+    "Native Agents, MCP, and AI nodes included from Starter (€20/mo)",
+    "Self-hosted and cloud deployment options",
+    "Git version control, SSO/LDAP, and queue mode for scale",
   ],
   gaps: [
-    "No on-prem air-gapped installer yet",
-    "Limited native SAP/Oracle ERP connectors",
-    "No EU-specific sovereign cloud region until Q2",
+    "Hosted plans limit concurrency (5 Starter / 50 Pro)",
+    "Short insight retention on lower tiers (7 days Pro / 30 days Business)",
+    "External secret store & log streaming reserved for Enterprise",
   ],
 };
 
@@ -226,17 +228,17 @@ export const INITIAL_SIGNALS: SignalChunk[] = [
     title: "LLMOps Competitive Note — Langfuse AI Gateway",
     category: "product_release",
     date: "2026-12-18",
-    content: "Langfuse launched an AI Gateway alongside its observability and eval platform, overlapping with EvoFlow's multi-model routing and token spend tracking.",
+    content: "Langfuse launched an AI Gateway alongside its observability and eval platform, complementing n8n's workflow-execution pricing with dedicated LLM trace and spend routing.",
     source: "Internal Competitive Log",
     tags: ["observability", "gateway", "pricing", "routing", "langfuse"],
   },
   {
     id: "sig_02",
     competitorId: "comp_langfuse",
-    title: "Positioning Note — Langfuse vs. EvoFlow AI",
+    title: "Positioning Note — Langfuse vs. n8n",
     category: "battlecard",
     date: "2026-12-14",
-    content: "Langfuse excels at open-source tracing and evals, while EvoFlow AI differentiates with built-in HITL approval gates, MCP tool hosting, and action-taking workflows.",
+    content: "Langfuse focuses on deep open-source LLM tracing and evals, while n8n differentiates with execution-based workflow automation, native Agents/MCP nodes, and self-hosting options.",
     source: "PMM Battlecard Note",
     tags: ["hitl", "mcp", "observability", "evals", "differentiation"],
   },

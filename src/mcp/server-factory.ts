@@ -47,7 +47,7 @@ export function createScoutPulseMcpServer(source: "agent" | "mcp_endpoint" = "mc
     "get_competitor_snapshot",
     {
       title: "Get Competitor Baseline Snapshot",
-      description: "Retrieve a competitor's saved baseline snapshot alongside EvoFlow's product profile.",
+      description: "Retrieve a competitor's saved baseline snapshot alongside n8n's reference product profile.",
       inputSchema: getBaselineInput.shape,
     },
     async (args) => {

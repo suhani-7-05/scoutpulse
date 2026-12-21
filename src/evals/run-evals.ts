@@ -126,7 +126,7 @@ const EVAL_CASES: EvalCase[] = [
           executiveSummary: "Verification run ensuring Zod validation, truthful sources, and HITL gate isolation.",
           keyChanges: ["Business tier at $16/user/mo"],
           comparisonMatrix: [
-            { dimension: "Entry Pricing", ourPosition: "$29 Starter", competitorPosition: "$0 Free / $10 Basic", advantage: "competitor", note: "Seat vs workspace model" },
+            { dimension: "Entry Pricing", ourPosition: "€20/mo Starter", competitorPosition: "$0 Free / $10 Basic", advantage: "competitor", note: "Seat vs execution model" },
             { dimension: "HITL", ourPosition: "Native", competitorPosition: "None", advantage: "us", note: "Core moat" },
           ],
           recommendedActions: [

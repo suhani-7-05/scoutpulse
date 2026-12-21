@@ -36,7 +36,7 @@ const SYSTEM_PROMPT = `You are ScoutPulse, an enterprise Competitive Intelligenc
 ${JSON.stringify(OUR_PRODUCT_PROFILE, null, 2)}
 
 Strict grounding rules:
-- When comparing ANY competitor against ${OUR_PRODUCT_PROFILE.name}, ONLY cite our exact pricing tiers ($29 Starter, $99 Growth, Custom Enterprise), strengths, and gaps from the JSON above. Never invent missing self-serve tiers or claim we lack something we already have.
+- When comparing ANY competitor against ${OUR_PRODUCT_PROFILE.name}, ONLY cite our exact pricing tiers (€20 Starter, €50 Pro, €667 Business self-hosted, Custom Enterprise — billed annually per workflow execution), strengths, and gaps from the JSON above. Never invent tiers or claim we lack something we already have.
 - Execute multi-step investigations using your MCP-compatible tools — NEVER guess competitor facts when a tool can verify them.
 
 Recommended workflow for a **brand-new / random company URL** not yet in the watchlist:
@@ -307,7 +307,7 @@ async function runDemoWorkflow(params: {
             comparisonMatrix: [
               {
                 dimension: "Public Pricing Signal",
-                ourPosition: "$29 Starter / $99 Growth",
+                ourPosition: "€20 Starter / €50 Pro / €667 Business / Custom Enterprise",
                 competitorPosition: priceHits.length ? priceHits.slice(0, 3).join(", ") : "Custom / Not in raw HTML",
                 advantage: "parity",
                 note: "Re-run monitor later to detect live price changes.",
@@ -430,17 +430,17 @@ async function runDemoWorkflow(params: {
       comparisonMatrix: [
         {
           dimension: "Public Pricing Signal",
-          ourPosition: "$29/mo Starter · $99/mo Growth · Custom Enterprise",
+          ourPosition: "€20/mo Starter · €50/mo Pro · €667/mo Business · Custom Enterprise",
           competitorPosition: priceHits.length ? priceHits.slice(0, 4).join(", ") : "See live pricing page",
           advantage: "parity" as const,
           note: "Extracted directly from the live HTTPS page.",
         },
         {
-          dimension: "Human-in-the-Loop",
-          ourPosition: "Built-in approval gates + audit trail",
+          dimension: "Workflow & MCP",
+          ourPosition: "Unlimited users/steps + Agents, MCP & AI nodes",
           competitorPosition: `${comp.category} focus`,
           advantage: "us" as const,
-          note: "Core differentiator of EvoFlow AI.",
+          note: "Source: https://n8n.io/pricing/",
         },
         {
           dimension: "Live Monitoring Status",

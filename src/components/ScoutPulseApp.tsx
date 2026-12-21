@@ -124,7 +124,7 @@ const PRESET_PROMPTS = [
   {
     label: "Monitor LangChain",
     tag: "Live Agent Platform",
-    description: "Inspect LangSmith's real pricing page and compare vs. EvoFlow AI.",
+    description: "Inspect LangSmith's real pricing page and compare vs. n8n.",
     prompt:
       "Monitor LangChain (https://www.langchain.com/pricing) against baseline v1, check internal notes on LangSmith Managed Agents, save a structured briefing, and propose approval updates.",
     accent: "border-violet-500/40 hover:border-violet-400/70 bg-violet-500/10",
@@ -134,7 +134,7 @@ const PRESET_PROMPTS = [
     tag: "Multi-Site Comparison",
     description: "Check two real websites side by side in a single AI workflow.",
     prompt:
-      "Compare Linear (https://linear.app/pricing) and Vercel (https://vercel.com/pricing) side by side against EvoFlow AI using live pages and saved baselines, and give me a combined comparison table.",
+      "Compare Linear (https://linear.app/pricing) and Vercel (https://vercel.com/pricing) side by side against n8n using live pages and saved baselines, and give me a combined comparison table.",
     accent: "border-cyan-500/40 hover:border-cyan-400/70 bg-cyan-500/10",
   },
   {
