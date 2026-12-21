@@ -1,6 +1,6 @@
 import { computeCompetitorDiff } from "../lib/diff";
 import { extractVisibleTextFromHtml, scanAndSanitizeText, validateExternalUrl } from "../lib/guardrails";
-import { searchSignals, getBaselineSnapshot } from "../lib/store";
+import { searchSignals, getBaselineSnapshot, resolveApprovalRequest } from "../lib/store";
 import { BriefingReportSchema } from "../lib/types";
 import { INITIAL_SNAPSHOTS } from "../data/seed";
 import { execProposeBaselineUpdate, execRegisterCompetitor, execSaveBriefing } from "../lib/tools-registry";
@@ -220,6 +220,28 @@ const EVAL_CASES: EvalCase[] = [
       return {
         pass,
         detail: `sameChanges=${sameDiff.changes.length}, formatPriceChanges=${formatPriceChanges}, caught25to35=${caught25to35}`,
+      };
+    },
+  },
+  {
+    name: "Approved Baseline Stores New Page Text (v1 -> v2)",
+    category: "HITL & Schema",
+    run: async () => {
+      const marker = "UPDATED_LIVE_PAGE_TEXT_PRO_TIER_49_USD_2026";
+      const apr = await execProposeBaselineUpdate({
+        competitor: "Vercel",
+        reason: "Eval check: approving baseline must store the new server-fetched page text.",
+        riskLevel: "medium",
+        rawSummary: marker,
+        sourceUrl: "https://vercel.com/pricing",
+      });
+      if (!apr.ok) return { pass: false, detail: `propose failed: ${apr.error}` };
+      const resolved = await resolveApprovalRequest(apr.approval.id, "approved", "Eval approval");
+      const v2 = getBaselineSnapshot("comp_vercel");
+      const storedNewText = Boolean(v2 && v2.version >= 2 && v2.rawSummary.includes(marker));
+      return {
+        pass: Boolean(resolved.approval?.status === "approved" && storedNewText),
+        detail: `status=${resolved.approval?.status}, v2Version=${v2?.version}, storedNewText=${storedNewText}`,
       };
     },
   },

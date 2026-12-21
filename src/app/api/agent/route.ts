@@ -824,19 +824,45 @@ export async function POST(req: Request) {
         },
       }),
       propose_baseline_update: tool({
-        description: "Queue a baseline snapshot update for human approval before modifying stored history.",
+        description: "Queue a baseline snapshot update for human approval before modifying stored history. Always uses server-fetched page text.",
         inputSchema: proposeBaselineUpdateInput,
         execute: async (args) => {
-          const key = `baseline:${args.competitor.trim().toLowerCase()}`;
+          const targetComp = findCompetitor(args.competitor);
+          if (!targetComp) {
+            return { ok: false as const, error: `Competitor "${args.competitor}" not found.` };
+          }
+          const key = `baseline:${targetComp.id}`;
           if (queuedApprovalKeys.has(key)) {
             return {
               ok: true as const,
               status: "already_queued" as const,
-              message: `Baseline update approval for "${args.competitor}" is already queued in this run.`,
+              message: `Baseline update approval for "${targetComp.name}" is already queued in this run.`,
             };
           }
-          const out = await runWithTelemetry("propose_baseline_update", args, ctx, () =>
-            execProposeBaselineUpdate(args)
+
+          // Always use server-fetched page text from this run's Map; if missing, fetch on the server now.
+          let serverText = fetchedPageByCompId.get(targetComp.id);
+          if (!serverText) {
+            const fetched = await execFetchLivePage({ url: targetComp.pricingUrl, competitorHint: targetComp.id }, ctx);
+            if (!fetched.ok) {
+              return {
+                ok: false as const,
+                error: `Could not fetch fresh page text for ${targetComp.name} (${fetched.error}). Refusing to queue a baseline update with stale text.`,
+              };
+            }
+            serverText = fetched.textPreview;
+            fetchedPageByCompId.set(targetComp.id, serverText);
+            toolsUsed.liveFetch = true;
+          }
+
+          const serverArgs = {
+            ...args,
+            competitor: targetComp.id,
+            rawSummary: serverText,
+            sourceUrl: targetComp.pricingUrl,
+          };
+          const out = await runWithTelemetry("propose_baseline_update", serverArgs, ctx, () =>
+            execProposeBaselineUpdate(serverArgs)
           );
           if (out.ok) {
             queuedApprovalKeys.add(key);
