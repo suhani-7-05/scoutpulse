@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { resolveApprovalRequest } from "../../../lib/store";
-import { ApprovalRequestSchema } from "../../../lib/types";
+import { hydrateWorkspace, resolveApprovalRequest } from "../../../lib/store";
+import { ApprovalRequestSchema, WorkspacePayloadSchema } from "../../../lib/types";
 
 const DecisionSchema = z.object({
   approvalId: z.string().min(1),
   decision: z.enum(["approved", "rejected"]),
   feedback: z.string().max(400).optional(),
   approvalSnapshot: ApprovalRequestSchema.optional(),
+  workspace: WorkspacePayloadSchema.optional(),
 });
 
 export async function POST(req: Request) {
@@ -18,6 +19,10 @@ export async function POST(req: Request) {
         { ok: false, error: "Invalid approval payload.", details: parsed.error.flatten() },
         { status: 400 }
       );
+    }
+
+    if (parsed.data.workspace) {
+      hydrateWorkspace(parsed.data.workspace);
     }
 
     const result = await resolveApprovalRequest(

@@ -42,6 +42,11 @@ export const CompetitorSchema = z.object({
   notes: z.string(),
 });
 
+export const WorkspacePayloadSchema = z.object({
+  competitors: z.array(CompetitorSchema).max(30),
+  snapshots: z.array(CompetitorSnapshotSchema).max(100),
+});
+
 export const ChangeItemSchema = z.object({
   kind: z.enum([
     "price_increase",

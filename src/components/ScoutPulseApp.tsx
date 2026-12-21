@@ -171,6 +171,15 @@ const QUICK_CHIPS = [
 const CHAT_STORAGE_KEY = "scoutpulse_chat_history_v2";
 const STATE_STORAGE_KEY = "scoutpulse_workspace_state_v2";
 
+function buildWorkspacePayload(state: StatePayload | null) {
+  if (!state) return undefined;
+  const baselineIds = new Set(state.competitors.map((c) => c.baselineSnapshotId));
+  return {
+    competitors: state.competitors.slice(0, 30),
+    snapshots: state.snapshots.filter((s) => baselineIds.has(s.id)).slice(0, 100),
+  };
+}
+
 export function ScoutPulseApp() {
   const [activeTab, setActiveTab] = useState<TabId>("console");
   const [state, setState] = useState<StatePayload | null>(null);
@@ -342,7 +351,11 @@ export function ScoutPulseApp() {
         const res = await fetch("/api/agent", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: historyPayload, forceDemo }),
+          body: JSON.stringify({
+            messages: historyPayload,
+            forceDemo,
+            workspace: buildWorkspacePayload(state),
+          }),
           signal: controller.signal,
         });
 
@@ -535,7 +548,7 @@ export function ScoutPulseApp() {
         abortRef.current = null;
       }
     },
-    [forceDemo, isStreaming, messages, showToast]
+    [forceDemo, isStreaming, messages, showToast, state]
   );
 
   const handleResolveApproval = useCallback(
@@ -549,7 +562,13 @@ export function ScoutPulseApp() {
         const res = await fetch("/api/approvals", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ approvalId, decision, feedback, approvalSnapshot: snapshot }),
+          body: JSON.stringify({
+            approvalId,
+            decision,
+            feedback,
+            approvalSnapshot: snapshot,
+            workspace: buildWorkspacePayload(state),
+          }),
         });
         const data = (await res.json()) as {
           ok: boolean;

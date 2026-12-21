@@ -75,6 +75,68 @@ export function resetStore(): StoreState {
   return fresh;
 }
 
+export function hydrateWorkspace(payload: {
+  competitors: Competitor[];
+  snapshots: CompetitorSnapshot[];
+}): { mergedCompetitors: number; mergedSnapshots: number; skipped: number } {
+  const store = loadState();
+  const incomingSnapById = new Map(payload.snapshots.map((s) => [s.id, s]));
+  const existingSnapById = new Map(store.snapshots.map((s) => [s.id, s]));
+  let mergedCompetitors = 0;
+  let mergedSnapshots = 0;
+  let skipped = 0;
+
+  for (const inc of payload.competitors) {
+    // Reject unsafe URLs and competitors missing their baseline snapshot
+    if (!validateExternalUrl(inc.pricingUrl).allowed) {
+      skipped += 1;
+      continue;
+    }
+    const incBaseline = incomingSnapById.get(inc.baselineSnapshotId);
+    if (!incBaseline) {
+      skipped += 1;
+      continue;
+    }
+
+    const existingIdx = store.competitors.findIndex((c) => c.id === inc.id);
+    if (existingIdx < 0) {
+      store.competitors.push(structuredClone(inc));
+      mergedCompetitors += 1;
+      if (!existingSnapById.has(incBaseline.id)) {
+        store.snapshots.unshift(structuredClone(incBaseline));
+        existingSnapById.set(incBaseline.id, incBaseline);
+        mergedSnapshots += 1;
+      }
+    } else {
+      const cur = store.competitors[existingIdx];
+      const curBaseline = existingSnapById.get(cur.baselineSnapshotId);
+      const curVersion = curBaseline?.version ?? 0;
+      if (incBaseline.version > curVersion) {
+        store.competitors[existingIdx] = structuredClone(inc);
+        mergedCompetitors += 1;
+        if (!existingSnapById.has(incBaseline.id)) {
+          store.snapshots.unshift(structuredClone(incBaseline));
+          existingSnapById.set(incBaseline.id, incBaseline);
+          mergedSnapshots += 1;
+        }
+      }
+    }
+  }
+
+  // Merge any remaining snapshots belonging to known competitors
+  const knownCompIds = new Set(store.competitors.map((c) => c.id));
+  for (const snap of payload.snapshots) {
+    if (knownCompIds.has(snap.competitorId) && !existingSnapById.has(snap.id)) {
+      store.snapshots.push(structuredClone(snap));
+      existingSnapById.set(snap.id, snap);
+      mergedSnapshots += 1;
+    }
+  }
+
+  persistState(store);
+  return { mergedCompetitors, mergedSnapshots, skipped };
+}
+
 export function findCompetitor(idOrName: string): Competitor | undefined {
   const store = loadState();
   const q = idOrName.trim().toLowerCase();

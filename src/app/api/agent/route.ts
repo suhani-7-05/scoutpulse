@@ -25,7 +25,8 @@ import {
 } from "../../../lib/tools-registry";
 import { scanAndSanitizeText } from "../../../lib/guardrails";
 import { chooseModelTier, TraceRecorder } from "../../../lib/observability";
-import { findCompetitor, getStore } from "../../../lib/store";
+import { findCompetitor, getStore, hydrateWorkspace } from "../../../lib/store";
+import { WorkspacePayloadSchema } from "../../../lib/types";
 import { OUR_PRODUCT_PROFILE } from "../../../data/seed";
 
 export const maxDuration = 60;
@@ -82,17 +83,31 @@ const RequestSchema = z.object({
     )
     .min(1),
   forceDemo: z.boolean().optional(),
+  workspace: WorkspacePayloadSchema.optional(),
 });
 
-function inferTargetCompetitor(prompt: string): string {
+function inferTargetCompetitor(prompt: string): string | undefined {
   const lower = prompt.toLowerCase();
-  if (lower.includes("langfuse")) return "comp_langfuse";
-  if (lower.includes("langchain") || lower.includes("langsmith")) return "comp_langchain";
-  if (lower.includes("linear")) return "comp_linear";
-  if (lower.includes("vercel")) return "comp_vercel";
   const all = getStore().competitors;
-  const hit = all.find((c) => lower.includes(c.name.toLowerCase()) || lower.includes(c.domain.toLowerCase()));
-  return hit?.id ?? all[0]?.id ?? "comp_langfuse";
+  const exact = all.find(
+    (c) =>
+      lower.includes(c.name.toLowerCase()) ||
+      lower.includes(c.domain.toLowerCase()) ||
+      lower.includes(c.id.toLowerCase())
+  );
+  if (exact) return exact.id;
+  // Match base word before parenthetical (e.g. "langchain" matches "LangChain (LangSmith)")
+  const fuzzy = all.find((c) => {
+    const stem = c.name.split("(")[0].trim().toLowerCase();
+    return stem.length >= 3 && lower.includes(stem);
+  });
+  if (fuzzy) return fuzzy.id;
+  // Match domain stem (e.g. "supabase" matches "supabase.com")
+  const domainHit = all.find((c) => {
+    const stem = c.domain.split(".")[0].toLowerCase();
+    return stem.length >= 3 && lower.includes(stem);
+  });
+  return domainHit?.id;
 }
 
 function chunkText(text: string, size = 40): string[] {
@@ -183,7 +198,7 @@ async function runDemoWorkflow(params: {
     /localhost|169\.254\.169\.254|metadata/i.test(lower);
 
   const compId = inferTargetCompetitor(prompt);
-  const comp = findCompetitor(compId) ?? getStore().competitors[0];
+  const comp = compId ? findCompetitor(compId) : undefined;
   let step = 0;
 
   const execStep = async <TInput, TOutput>(
@@ -355,6 +370,18 @@ async function runDemoWorkflow(params: {
   }
 
   // Standard multi-step competitive intelligence monitoring flow
+  if (!comp) {
+    const notFoundMsg = `### Company Not Found\n\nI couldn't match a tracked competitor in your request. Add it first using **+ Add** in the Watchlist sidebar, or paste its full public URL (e.g. \`https://supabase.com/pricing\`) directly into the chat.`;
+    for (const chunk of chunkText(notFoundMsg, 42)) {
+      emit({ type: "text_delta", text: chunk });
+      await delay(20, signal);
+    }
+    const finalTrace = await recorder.finalize({ status: "completed", totalSteps: step, inputTokens: 0, outputTokens: 0 });
+    emit({ type: "trace", trace: finalTrace });
+    emit({ type: "done", status: "completed" });
+    return;
+  }
+
   await execStep("list_competitors", {}, () => execListCompetitors({}));
 
   await execStep("get_competitor_snapshot", { competitor: comp.name }, () =>
@@ -567,6 +594,10 @@ export async function POST(req: Request) {
       status: 400,
       headers: { "Content-Type": "application/json" },
     });
+  }
+
+  if (parsed.data.workspace) {
+    hydrateWorkspace(parsed.data.workspace);
   }
 
   const messages = parsed.data.messages;
