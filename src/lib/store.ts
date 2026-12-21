@@ -163,6 +163,16 @@ export function registerCompetitor(params: {
   return { created: true, competitor, baseline };
 }
 
+export function removeCompetitor(competitorId: string): { removed: boolean; name?: string } {
+  const store = loadState();
+  const target = store.competitors.find((c) => c.id === competitorId);
+  if (!target) return { removed: false };
+  store.competitors = store.competitors.filter((c) => c.id !== competitorId);
+  store.snapshots = store.snapshots.filter((s) => s.competitorId !== competitorId);
+  persistState(store);
+  return { removed: true, name: target.name };
+}
+
 export function searchSignals(query: string, competitorId?: string, limit = 5): {
   results: Array<SignalChunk & { score: number }>;
   coverage: "high" | "medium" | "low";

@@ -15,6 +15,7 @@ import {
   Globe,
   Loader2,
   Plug,
+  Plus,
   Radar,
   RefreshCw,
   RotateCcw,
@@ -24,6 +25,7 @@ import {
   Sparkles,
   Square,
   Terminal,
+  Trash2,
   Wrench,
   Zap,
 } from "lucide-react";
@@ -175,6 +177,11 @@ export function ScoutPulseApp() {
   const [mcpPingResult, setMcpPingResult] = useState<string | null>(null);
   const [mcpPinging, setMcpPinging] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newCompUrl, setNewCompUrl] = useState("");
+  const [newCompName, setNewCompName] = useState("");
+  const [addingComp, setAddingComp] = useState(false);
+  const [addCompError, setAddCompError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -549,6 +556,79 @@ export function ScoutPulseApp() {
     [messages, showToast, state]
   );
 
+  const handleAddCompetitor = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!newCompUrl.trim() || addingComp) return;
+      setAddingComp(true);
+      setAddCompError(null);
+      try {
+        const res = await fetch("/api/competitors", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: newCompUrl.trim(),
+            name: newCompName.trim() || undefined,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok: boolean;
+          created?: boolean;
+          competitor?: Competitor;
+          baseline?: CompetitorSnapshot;
+          message?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.ok || !data.competitor) {
+          setAddCompError(data.error || "Could not fetch or add that URL.");
+          return;
+        }
+
+        setState((prev) => {
+          if (!prev) return prev;
+          const exists = prev.competitors.some((c) => c.id === data.competitor!.id);
+          return {
+            ...prev,
+            competitors: exists ? prev.competitors : [...prev.competitors, data.competitor!],
+            snapshots: data.baseline
+              ? [data.baseline, ...prev.snapshots.filter((s) => s.id !== data.baseline!.id)]
+              : prev.snapshots,
+          };
+        });
+        setNewCompUrl("");
+        setNewCompName("");
+        setShowAddForm(false);
+        showToast(data.created ? `Added "${data.competitor.name}" (v1 baseline)` : `"${data.competitor.name}" is already tracked.`);
+      } catch {
+        setAddCompError("Network error while adding company.");
+      } finally {
+        setAddingComp(false);
+      }
+    },
+    [addingComp, newCompName, newCompUrl, showToast]
+  );
+
+  const handleRemoveCompetitor = useCallback(
+    async (comp: Competitor) => {
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              competitors: prev.competitors.filter((c) => c.id !== comp.id),
+              snapshots: prev.snapshots.filter((s) => s.competitorId !== comp.id),
+            }
+          : prev
+      );
+      try {
+        await fetch(`/api/competitors?id=${encodeURIComponent(comp.id)}`, { method: "DELETE" });
+        showToast(`Removed "${comp.name}" from Watchlist.`);
+      } catch {
+        showToast("Removed locally.");
+      }
+    },
+    [showToast]
+  );
+
   const handleResetWorkspace = useCallback(async () => {
     abortRef.current?.abort();
     await fetch("/api/state", {
@@ -674,10 +754,64 @@ export function ScoutPulseApp() {
         <div className="mt-2 flex-1 overflow-y-auto border-t border-slate-800/70 px-3 py-3">
           <div className="mb-1 flex items-center justify-between px-2">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Tracked Watchlist
+              Tracked Watchlist ({state?.competitors.length ?? 0})
             </span>
-            <span className="text-[10px] text-slate-500">{state?.competitors.length ?? 0}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddForm((v) => !v);
+                setAddCompError(null);
+              }}
+              className="inline-flex items-center gap-0.5 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
+            >
+              <Plus className="h-3 w-3" />
+              {showAddForm ? "Close" : "Add"}
+            </button>
           </div>
+
+          {showAddForm && (
+            <form
+              onSubmit={handleAddCompetitor}
+              className="mb-2.5 space-y-1.5 rounded-lg border border-indigo-500/30 bg-slate-900/90 p-2.5"
+            >
+              <input
+                type="text"
+                value={newCompUrl}
+                onChange={(e) => setNewCompUrl(e.target.value)}
+                placeholder="linear.app/pricing"
+                required
+                className="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={newCompName}
+                onChange={(e) => setNewCompName(e.target.value)}
+                placeholder="Company name (optional)"
+                className="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+              {addCompError && (
+                <p className="rounded bg-rose-950/50 px-2 py-1 text-[10px] leading-snug text-rose-300">
+                  {addCompError}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={addingComp || !newCompUrl.trim()}
+                className="flex w-full items-center justify-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {addingComp ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin" /> Fetching...
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-3 w-3" /> Add &amp; Save v1
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
           <p className="mb-2.5 px-2 text-[10px] text-slate-500">Click any company to check for changes.</p>
           {loadingState ? (
             <div className="space-y-2 px-2">
@@ -689,25 +823,37 @@ export function ScoutPulseApp() {
               {state?.competitors.map((comp) => {
                 const snap = state.snapshots.find((s) => s.id === comp.baselineSnapshotId);
                 return (
-                  <button
+                  <div
                     key={comp.id}
-                    type="button"
-                    onClick={() =>
-                      sendPrompt(
-                        `Monitor ${comp.name} for changes versus baseline v${snap?.version ?? 1}, run signal retrieval, save a briefing, and queue HITL approval items.`
-                      )
-                    }
-                    className="w-full rounded-lg border border-slate-800/80 bg-slate-900/50 p-2.5 text-left transition hover:border-indigo-500/40 hover:bg-slate-800/50"
+                    className="group relative rounded-lg border border-slate-800/80 bg-slate-900/50 transition hover:border-indigo-500/40 hover:bg-slate-800/50"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-slate-200">{comp.name}</span>
-                      <ThreatBadge level={comp.threatLevel} />
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
-                      <span className="truncate">{comp.domain}</span>
-                      <span className="font-mono text-slate-500">v{snap?.version ?? 1}</span>
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        sendPrompt(
+                          `Monitor ${comp.name} for changes versus baseline v${snap?.version ?? 1}, run signal retrieval, save a briefing, and queue HITL approval items.`
+                        )
+                      }
+                      className="w-full p-2.5 pr-7 text-left"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-slate-200">{comp.name}</span>
+                        <ThreatBadge level={comp.threatLevel} />
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                        <span className="truncate">{comp.domain}</span>
+                        <span className="font-mono text-slate-500">v{snap?.version ?? 1}</span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      title={`Remove ${comp.name}`}
+                      onClick={() => handleRemoveCompetitor(comp)}
+                      className="absolute right-1.5 top-1.5 rounded p-1 text-slate-600 opacity-0 transition hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
                 );
               })}
             </div>
