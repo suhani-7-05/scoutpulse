@@ -48,6 +48,8 @@ Recommended workflow for a **brand-new / random company URL** not yet in the wat
 
 Recommended workflow for monitoring / comparison requests (batch independent tool calls in parallel when possible to save steps and latency):
 1. Call \`list_competitors\` (if target ID is unknown), \`get_competitor_snapshot\`, \`fetch_live_page\`, and \`diff_competitor_changes\` (call these together when you already know the competitor!).
+   - Calling \`diff_competitor_changes\` is **mandatory** before \`save_briefing_report\` for any tracked company.
+   - Items in "What Changed" / \`keyChanges\` must come **only** from the \`diff_competitor_changes\` result. If there are 0 changes, explicitly state "No material changes detected".
 2. Run Agentic RAG via \`search_competitor_signals\`. If coverage is "low", refine your query terms once and search again.
 3. Call \`save_briefing_report\` **exactly once** with a validated comparison matrix and prioritized P0/P1/P2 recommended actions.
 4. For consequential actions — updating a saved baseline snapshot or dispatching an executive digest alert — call \`propose_baseline_update\` and \`propose_digest_alert\` so a human approves first in the UI.
@@ -679,6 +681,8 @@ export async function POST(req: Request) {
     const spanDurations = new Map<string, number>();
     const savedBriefingByComp = new Map<string, unknown>();
     const queuedApprovalKeys = new Set<string>();
+    const fetchedPageByCompId = new Map<string, string>();
+    const diffedOrRegisteredIds = new Set<string>();
     const toolsUsed = {
       baselineSnapshot: false,
       liveFetch: false,
@@ -716,19 +720,46 @@ export async function POST(req: Request) {
           if (out.ok) {
             if (out.source === "live_https") toolsUsed.liveFetch = true;
             else toolsUsed.driftFeed = true;
+            // Cache server-fetched page text for any tracked competitor whose domain matches the URL hostname
+            try {
+              const host = new URL(out.url).hostname.replace(/^www\./i, "").toLowerCase();
+              for (const c of getStore().competitors) {
+                const cd = c.domain.replace(/^www\./i, "").toLowerCase();
+                if (host === cd || host.endsWith(`.${cd}`)) {
+                  fetchedPageByCompId.set(c.id, out.textPreview);
+                }
+              }
+            } catch {
+              // ignore invalid URL
+            }
           }
           return out;
         },
       }),
       diff_competitor_changes: tool({
-        description: "Compute deterministic pricing, feature, positioning, and changelog diffs versus the saved baseline.",
+        description: "Compute deterministic pricing, feature, positioning, and changelog diffs versus the saved baseline (uses server-fetched page text; ignores model-supplied summaries).",
         inputSchema: diffCompetitorInput,
         execute: async (args) => {
-          const out = await runWithTelemetry("diff_competitor_changes", args, ctx, () => execDiffCompetitor(args, ctx));
+          const targetComp = findCompetitor(args.competitor);
+          const serverText = targetComp ? fetchedPageByCompId.get(targetComp.id) : undefined;
+          // Ignore any customSummary written by the model — only use server-fetched page text or let execDiffCompetitor fetch it.
+          const sanitizedArgs = {
+            competitor: args.competitor,
+            useSimulatedDrift: false,
+            customSummary: serverText,
+          };
+          const out = await runWithTelemetry("diff_competitor_changes", sanitizedArgs, ctx, () =>
+            execDiffCompetitor(sanitizedArgs, ctx)
+          );
           if (out.ok) {
             toolsUsed.baselineSnapshot = true;
+            diffedOrRegisteredIds.add(out.diff.competitorId);
             if (out.diff.sourceType === "simulated_drift") toolsUsed.driftFeed = true;
-            if (out.diff.sourceType === "live_url") toolsUsed.liveFetch = true;
+            if (out.diff.sourceType === "live_url" || serverText) toolsUsed.liveFetch = true;
+            const rawUsed = out.proposedSnapshotPayload?.rawSummary;
+            if (typeof rawUsed === "string" && rawUsed.length > 0) {
+              fetchedPageByCompId.set(out.diff.competitorId, rawUsed);
+            }
           }
           return out;
         },
@@ -746,6 +777,13 @@ export async function POST(req: Request) {
         description: "Validate with Zod and persist a structured competitive intelligence briefing report.",
         inputSchema: saveBriefingInput,
         execute: async (args) => {
+          const targetComp = findCompetitor(args.competitor);
+          if (targetComp && !diffedOrRegisteredIds.has(targetComp.id)) {
+            return {
+              ok: false as const,
+              error: "Call diff_competitor_changes for this competitor first, then save the briefing.",
+            };
+          }
           const compKey = args.competitor.trim().toLowerCase();
           if (savedBriefingByComp.has(compKey)) {
             return {
@@ -779,6 +817,7 @@ export async function POST(req: Request) {
           if (out.ok) {
             toolsUsed.baselineSnapshot = true;
             toolsUsed.liveFetch = true;
+            diffedOrRegisteredIds.add(out.competitor.id);
             emit({ type: "competitor_registered", competitor: out.competitor, baseline: out.baseline });
           }
           return out;
