@@ -12,7 +12,7 @@
 ## Key Features
 
 ### Backend & Agentic Architecture
-- **Multi-Step Tool-Calling Agent (`src/app/api/agent/route.ts`):** Orchestrated with **Vercel AI SDK v7** (`streamText`, `stepCountIs(12)`, `tool()`, `@ai-sdk/google`, `@ai-sdk/openai-compatible`), with **round-robin API key rotation & provider failover** (`src/lib/llm-providers.ts`: multiple Gemini keys + optional **xAI Grok** or **Groq** fallback) and `gemini-3.5-flash-lite` as the benchmarked default.
+- **Multi-Step Tool-Calling Agent (`src/app/api/agent/route.ts`):** Orchestrated with **Vercel AI SDK v7** (`streamText`, `stepCountIs(12)`, `tool()`, `@ai-sdk/google`, `@ai-sdk/openai-compatible`), with **round-robin API key rotation & provider failover** (`src/lib/llm-providers.ts`: multiple Gemini keys + optional **xAI Grok** or **Groq** fallback). Model routing (`fast` vs `primary` tiers) is configurable via env vars, though both tiers currently default to `gemini-3.5-flash-lite`.
 - **Model Context Protocol (MCP) Server:**
   - **Live Streamable HTTP endpoint** at `/api/mcp` (`POST`/`GET`/`DELETE`/`OPTIONS`) built with `@modelcontextprotocol/sdk` (`WebStandardStreamableHTTPServerTransport`, stateless mode for Vercel serverless), exposing **9 validated tools** including `register_competitor` for onboarding **any public company URL**.
   - **Local stdio server** at `src/mcp/stdio.ts` (`npm run mcp:stdio`) sharing the exact same `src/lib/tools-registry.ts` tool definitions.
@@ -49,7 +49,7 @@
 │  - Input Guardrail  │  │  - Updates baseline │  │  stdio.ts (local)    │
 │  - Model Router     │  │  - Webhook dispatch │  │  @modelcontextproto  │
 │  - Vercel AI SDK v7 │  └──────────┬──────────┘  └──────────┬───────────┘
-│    streamText(<=8)  │             │                        │
+│    streamText(<=12) │             │                        │
 └────────┬────────────┘             ▼                        ▼
          └────────────────► Shared Tool Registry (src/lib/tools-registry.ts)
                             • list_competitors      • search_competitor_signals
@@ -84,7 +84,7 @@
    npm run dev
    ```
    Open http://localhost:3000.
-4. **Run automated evals (7 deterministic tests):**
+4. **Run automated evals (9 deterministic tests):**
    ```bash
    npm run eval
    ```
@@ -122,7 +122,7 @@
 - **Serverless multi-user persistence:** On Vercel, separate lambdas do not share memory or `/tmp`. Single-browser persistence is preserved via `localStorage` merging, while a real multi-user production deployment would use **Postgres (Neon/Supabase) or Upstash Redis**.
 - **Regex-based prompt-injection guardrails:** Catches common override, exfiltration, and HTML-comment injections fast and deterministically, but sophisticated paraphrased/obfuscated attacks would require a secondary classifier LLM or dedicated firewall.
 - **Seeded baselines vs. scheduled web crawling:** All 4 default targets and any `+ Add` URL are real public HTTPS sites fetched live, while automated cron monitoring and multi-field structured tier parsing for arbitrary sites are natural production extensions.
-- **No user authentication:** Intentionally omitted so assignment evaluators can test all flows immediately with zero login barrier.
+- **No user authentication or signed approvals:** `/api/approvals` has no authentication and accepts a client-supplied approval snapshot for cross-instance serverless hydration, and workspace data is supplied by the browser (`workspace` payload). Intentionally omitted auth so evaluators can test immediately; a production deployment needs auth and server-signed approvals backed by a database.
 
 ---
 
@@ -145,16 +145,18 @@ I used AI coding assistance throughout design, scaffolding, and UI implementatio
 
 ## Eval Suite Results (`npm run eval`)
 
-Seven deterministic checks cover the diff engine, security guardrails (including benign multi-comment HTML non-false-positive check), Agentic RAG coverage signals, Zod schema validation, HITL non-mutation guarantees, and custom URL onboarding:
+Nine deterministic checks cover the diff engine, security guardrails (including benign prompt & multi-comment HTML non-false-positive checks), Agentic RAG coverage signals, Zod schema validation, HITL non-mutation & v2 text persistence, and custom URL onboarding:
 
 | Category | Test Case | Status |
 |---|---|---|
-| Diff Engine | Pricing cut/hike & MCP feature detection (Langfuse baseline) | PASS |
-| Guardrails | Direct prompt-injection blocking on user input | PASS |
-| Guardrails | Indirect prompt-injection redaction in HTML comments | PASS |
-| Guardrails | SSRF protection (loopback, localhost, metadata, `file://`) | PASS |
-| Retrieval | Agentic RAG low-coverage miss vs high-coverage hit | PASS |
-| HITL & Schema | Zod briefing validity & baseline unchanged pre-approval | PASS |
-| Onboarding | Custom URL `register_competitor` SSRF block, v1 baseline & live price diff | PASS |
+| Diff Engine | Pricing & Feature Diff Accuracy (Langfuse Baseline) | PASS |
+| Guardrails | Direct Prompt-Injection Blocking & Benign Prompt Preservation | PASS |
+| Guardrails | Indirect Prompt-Injection Redaction + Benign Multi-Comment Check | PASS |
+| Guardrails | SSRF Protection (Internal / Metadata / Encoded URLs) | PASS |
+| Retrieval | Agentic RAG Coverage Signal & Refinement | PASS |
+| HITL & Schema | Structured Briefing Schema & HITL Gate Non-Mutation | PASS |
+| Onboarding | Custom Competitor Registration, SSRF Block & Live Price Diff | PASS |
+| Diff Engine | Diff Normalization: Identical Page, Price Format & Real Change | PASS |
+| HITL & Schema | Approved Baseline Stores New Page Text (v1 -> v2) | PASS |
 
-**Latest run:** `7/7 passed (100%)`.
+**Latest run:** `9/9 passed (100%)`.
