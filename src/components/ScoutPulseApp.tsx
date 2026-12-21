@@ -56,6 +56,13 @@ interface StatePayload {
   mcpTools: McpToolInfo[];
   langfuseConfigured: boolean;
   geminiConfigured: boolean;
+  providerSummary?: {
+    totalKeys: number;
+    geminiKeys: number;
+    hasGrok: boolean;
+    hasGroq: boolean;
+    llmConfigured: boolean;
+  };
 }
 
 interface ToolCallLog {
@@ -162,6 +169,7 @@ const QUICK_CHIPS = [
 ];
 
 const CHAT_STORAGE_KEY = "scoutpulse_chat_history_v1";
+const STATE_STORAGE_KEY = "scoutpulse_workspace_state_v1";
 
 export function ScoutPulseApp() {
   const [activeTab, setActiveTab] = useState<TabId>("console");
@@ -195,8 +203,37 @@ export function ScoutPulseApp() {
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
       if (!res.ok) return;
-      const data = (await res.json()) as StatePayload;
-      setState(data);
+      const server = (await res.json()) as StatePayload;
+
+      // Merge persisted browser workspace data so Vercel cold starts / separate lambdas never erase user work
+      let cached: Partial<StatePayload> | null = null;
+      try {
+        const raw = localStorage.getItem(STATE_STORAGE_KEY);
+        if (raw) cached = JSON.parse(raw) as Partial<StatePayload>;
+      } catch {
+        // ignore corrupted cache
+      }
+
+      if (!cached) {
+        setState(server);
+        return;
+      }
+
+      const mergeById = <T extends { id: string }>(primary: T[], secondary: T[]): T[] => {
+        const map = new Map<string, T>();
+        for (const item of secondary) map.set(item.id, item);
+        for (const item of primary) map.set(item.id, item);
+        return [...map.values()];
+      };
+
+      setState({
+        ...server,
+        competitors: mergeById(cached.competitors ?? [], server.competitors),
+        snapshots: mergeById(cached.snapshots ?? [], server.snapshots),
+        briefings: mergeById(cached.briefings ?? [], server.briefings).slice(0, 30),
+        approvals: mergeById(cached.approvals ?? [], server.approvals).slice(0, 50),
+        traces: mergeById(cached.traces ?? [], server.traces).slice(0, 40),
+      });
     } finally {
       setLoadingState(false);
     }
@@ -215,6 +252,25 @@ export function ScoutPulseApp() {
       // ignore corrupted localStorage
     }
   }, [fetchState]);
+
+  // Persist workspace data (Watchlist, snapshots, briefings, approvals, traces) across reloads & Vercel lambdas
+  useEffect(() => {
+    if (!state) return;
+    try {
+      localStorage.setItem(
+        STATE_STORAGE_KEY,
+        JSON.stringify({
+          competitors: state.competitors,
+          snapshots: state.snapshots,
+          briefings: state.briefings,
+          approvals: state.approvals,
+          traces: state.traces,
+        })
+      );
+    } catch {
+      // ignore storage quota
+    }
+  }, [state]);
 
   // Persist conversation history across reloads (Memory Across Sessions)
   useEffect(() => {
@@ -417,15 +473,21 @@ export function ScoutPulseApp() {
               }
               case "competitor_registered": {
                 const comp = event.competitor as Competitor | undefined;
+                const snap = event.baseline as CompetitorSnapshot | undefined;
                 if (comp?.name) {
                   showToast(`Added "${comp.name}" to Watchlist (v1 baseline)`);
-                  setState((prev) =>
-                    prev && !prev.competitors.some((c) => c.id === comp.id)
-                      ? { ...prev, competitors: [...prev.competitors, comp] }
-                      : prev
-                  );
+                  setState((prev) => {
+                    if (!prev) return prev;
+                    const nextCompetitors = prev.competitors.some((c) => c.id === comp.id)
+                      ? prev.competitors.map((c) => (c.id === comp.id ? comp : c))
+                      : [...prev.competitors, comp];
+                    const nextSnapshots =
+                      snap && !prev.snapshots.some((s) => s.id === snap.id)
+                        ? [snap, ...prev.snapshots]
+                        : prev.snapshots;
+                    return { ...prev, competitors: nextCompetitors, snapshots: nextSnapshots };
+                  });
                 }
-                void fetchState();
                 break;
               }
               case "error":
@@ -473,7 +535,7 @@ export function ScoutPulseApp() {
         abortRef.current = null;
       }
     },
-    [fetchState, forceDemo, isStreaming, messages, showToast]
+    [forceDemo, isStreaming, messages, showToast]
   );
 
   const handleResolveApproval = useCallback(
@@ -643,6 +705,7 @@ export function ScoutPulseApp() {
     setMcpPingResult(null);
     setInput("");
     localStorage.removeItem(CHAT_STORAGE_KEY);
+    localStorage.removeItem(STATE_STORAGE_KEY);
     await fetchState();
     showToast("Workspace reset to baseline v1 seed state.");
   }, [fetchState, showToast]);
@@ -865,7 +928,11 @@ export function ScoutPulseApp() {
           <div className="flex items-center justify-between rounded-lg bg-slate-900/80 px-2.5 py-1.5">
             <span className="text-slate-400">LLM Engine</span>
             <span className={state?.geminiConfigured ? "text-emerald-300 font-medium" : "text-amber-300 font-medium"}>
-              {state?.geminiConfigured ? "Live Gemini" : "Demo Sandbox"}
+              {state?.geminiConfigured
+                ? state.providerSummary && state.providerSummary.totalKeys > 1
+                  ? `Live (${state.providerSummary.totalKeys} keys)`
+                  : "Live AI"
+                : "Demo Sandbox"}
             </span>
           </div>
           <div className="flex items-center justify-between rounded-lg bg-slate-900/80 px-2.5 py-1.5">

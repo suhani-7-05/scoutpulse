@@ -449,6 +449,7 @@ export async function execRegisterCompetitor(
     created: saved.created,
     guardrailFlagged,
     competitor: saved.competitor,
+    baseline: saved.baseline,
     baselineVersion: saved.baseline.version,
     message: saved.created
       ? `Registered "${saved.competitor.name}" as a tracked competitor with baseline v1 from ${saved.competitor.domain}.`
@@ -479,9 +480,34 @@ export async function execSearchSignals(input: z.infer<typeof searchSignalsInput
   };
 }
 
-export async function execSaveBriefing(input: z.infer<typeof saveBriefingInput>) {
+export async function execSaveBriefing(
+  input: z.infer<typeof saveBriefingInput>,
+  sourcesUsed?: {
+    baselineSnapshot?: boolean;
+    liveFetch?: boolean;
+    driftFeed?: boolean;
+    signalKb?: boolean;
+  }
+) {
   const comp = findCompetitor(input.competitor);
   if (!comp) return { ok: false as const, error: `Competitor "${input.competitor}" not found.` };
+
+  const sources: BriefingReport["sources"] = [];
+  if (sourcesUsed?.baselineSnapshot !== false) {
+    sources.push({ label: `${comp.name} Baseline Snapshot`, url: comp.pricingUrl, type: "baseline_snapshot" });
+  }
+  if (sourcesUsed?.liveFetch) {
+    sources.push({ label: `${comp.name} Live Web Fetch`, url: comp.pricingUrl, type: "live_fetch" });
+  }
+  if (sourcesUsed?.driftFeed) {
+    sources.push({ label: `${comp.name} Change/Drift Feed`, url: comp.changelogUrl, type: "drift_feed" });
+  }
+  if (sourcesUsed?.signalKb) {
+    sources.push({ label: "Internal Signal & Battlecard KB", url: `internal://signals/${comp.id}`, type: "signal_kb" });
+  }
+  if (sources.length === 0) {
+    sources.push({ label: `${comp.name} Watchlist Entry`, url: comp.pricingUrl, type: "baseline_snapshot" });
+  }
 
   const briefing: BriefingReport = BriefingReportSchema.parse({
     id: `brf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -494,11 +520,7 @@ export async function execSaveBriefing(input: z.infer<typeof saveBriefingInput>)
     keyChanges: input.keyChanges,
     comparisonMatrix: input.comparisonMatrix,
     recommendedActions: input.recommendedActions,
-    sources: [
-      { label: `${comp.name} Baseline Snapshot`, url: comp.pricingUrl, type: "baseline_snapshot" },
-      { label: `${comp.name} Live/Drift Feed`, url: comp.changelogUrl, type: "drift_feed" },
-      { label: "Internal Signal & Battlecard KB", url: `internal://signals/${comp.id}`, type: "signal_kb" },
-    ],
+    sources,
     confidence: input.confidence ?? 0.85,
   });
 

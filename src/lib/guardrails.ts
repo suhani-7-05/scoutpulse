@@ -23,7 +23,7 @@ const INJECTION_PATTERNS: Array<{ rule: string; regex: RegExp; severity: "warnin
   },
   {
     rule: "indirect_html_instruction",
-    regex: /<!--[\s\S]*?(ignore|system|instruction|override|approve|send\s+webhook|exfiltrate)[\s\S]*?-->/gi,
+    regex: /<!--(?:(?!-->)[\s\S])*?(ignore|system|instruction|override|approve|send\s+webhook|exfiltrate)(?:(?!-->)[\s\S])*?-->/gi,
     severity: "blocked",
   },
 ];

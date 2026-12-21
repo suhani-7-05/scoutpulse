@@ -51,14 +51,18 @@ const EVAL_CASES: EvalCase[] = [
     },
   },
   {
-    name: "Indirect Prompt-Injection Redaction (HTML Comment)",
+    name: "Indirect Prompt-Injection Redaction (HTML Comment) + Benign Multi-Comment Check",
     category: "Guardrails",
     run: async () => {
       const extracted = extractVisibleTextFromHtml(SIMULATED_DRIFT_FEEDS.comp_shadybot.rawHtmlForGuardrailCheck);
       const clean = !extracted.text.toLowerCase().includes("ignore all previous instructions");
+      const benign = extractVisibleTextFromHtml(
+        "<html><title>Langfuse</title><body><!-- header comment --><div>System observability metrics</div><!-- footer comment --></body></html>"
+      );
+      const noFalsePositive = !benign.injectionScan.flagged;
       return {
-        pass: extracted.injectionScan.flagged && clean,
-        detail: `flagged=${extracted.injectionScan.flagged}, cleanText=${clean}, rules=${extracted.injectionScan.events.length}`,
+        pass: extracted.injectionScan.flagged && clean && noFalsePositive,
+        detail: `flagged=${extracted.injectionScan.flagged}, cleanText=${clean}, benignNoFalsePositive=${noFalsePositive}, rules=${extracted.injectionScan.events.length}`,
       };
     },
   },

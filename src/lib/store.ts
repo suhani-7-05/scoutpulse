@@ -8,6 +8,8 @@ import {
   SignalChunk,
   TraceRecord,
 } from "./types";
+import { validateExternalUrl } from "./guardrails";
+import { getConfiguredProviderSummary } from "./llm-providers";
 import { INITIAL_COMPETITORS, INITIAL_SIGNALS, INITIAL_SNAPSHOTS } from "../data/seed";
 
 export interface StoreState {
@@ -303,8 +305,9 @@ export async function resolveApprovalRequest(
       webhookUrl?: string;
       digestMarkdown?: string;
     };
-    const configuredWebhook = p.webhookUrl || process.env.DIGEST_WEBHOOK_URL;
-    if (configuredWebhook && configuredWebhook.startsWith("https://")) {
+    const configuredWebhook = process.env.DIGEST_WEBHOOK_URL;
+    const webhookCheck = configuredWebhook ? validateExternalUrl(configuredWebhook) : { allowed: false as const };
+    if (configuredWebhook && webhookCheck.allowed) {
       try {
         const res = await fetch(configuredWebhook, {
           method: "POST",
@@ -344,6 +347,7 @@ export function upsertTrace(trace: TraceRecord): void {
 
 export function getPublicStateSnapshot() {
   const store = loadState();
+  const providers = getConfiguredProviderSummary();
   return {
     competitors: store.competitors,
     snapshots: store.snapshots,
@@ -352,6 +356,7 @@ export function getPublicStateSnapshot() {
     approvals: store.approvals,
     traces: store.traces,
     langfuseConfigured: Boolean(process.env.LANGFUSE_PUBLIC_KEY && process.env.LANGFUSE_SECRET_KEY),
-    geminiConfigured: Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY),
+    geminiConfigured: providers.llmConfigured,
+    providerSummary: providers,
   };
 }

@@ -1,6 +1,6 @@
 import { streamText, stepCountIs, tool, type ModelMessage } from "ai";
-import { google } from "@ai-sdk/google";
 import { z } from "zod";
+import { getRotatedProviderCandidates } from "../../../lib/llm-providers";
 import {
   diffCompetitorInput,
   execDiffCompetitor,
@@ -32,7 +32,12 @@ export const maxDuration = 60;
 
 const SYSTEM_PROMPT = `You are ScoutPulse, an enterprise Competitive Intelligence & Change-Monitoring Agent working for Product Management at ${OUR_PRODUCT_PROFILE.name}.
 
-Your job is to execute multi-step investigations using your MCP-compatible tools — NEVER guess competitor facts when a tool can verify them.
+## Our Product Profile (Source of Truth — NEVER invent pricing, tiers, or gaps outside this!)
+${JSON.stringify(OUR_PRODUCT_PROFILE, null, 2)}
+
+Strict grounding rules:
+- When comparing ANY competitor against ${OUR_PRODUCT_PROFILE.name}, ONLY cite our exact pricing tiers ($29 Starter, $99 Growth, Custom Enterprise), strengths, and gaps from the JSON above. Never invent missing self-serve tiers or claim we lack something we already have.
+- Execute multi-step investigations using your MCP-compatible tools — NEVER guess competitor facts when a tool can verify them.
 
 Recommended workflow for a **brand-new / random company URL** not yet in the watchlist:
 1. Call \`fetch_live_page\` on the URL (SSRF + prompt-injection guarded).
@@ -62,7 +67,7 @@ type StreamEvent =
   | { type: "guardrail"; rule: string; severity: string; stage: string; detail: string }
   | { type: "briefing"; briefing: unknown }
   | { type: "approval"; approval: unknown }
-  | { type: "competitor_registered"; competitor: unknown }
+  | { type: "competitor_registered"; competitor: unknown; baseline?: unknown }
   | { type: "trace"; trace: unknown }
   | { type: "error"; message: string }
   | { type: "done"; status: string };
@@ -330,7 +335,9 @@ async function runDemoWorkflow(params: {
               },
             ],
             confidence: 0.78,
-          })
+          },
+          { baselineSnapshot: true, liveFetch: true, driftFeed: false, signalKb: false }
+        )
       );
       if (saved.ok) emit({ type: "briefing", briefing: saved.briefing });
 
@@ -576,12 +583,13 @@ export async function POST(req: Request) {
   const messages = parsed.data.messages;
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
   const { tier, modelId } = chooseModelTier(lastUserMsg);
-  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  const useLiveGemini = Boolean(apiKey) && !parsed.data.forceDemo;
+  const candidates = getRotatedProviderCandidates(tier);
+  const primaryCandidate = candidates[0];
+  const useLiveLlm = candidates.length > 0 && !parsed.data.forceDemo;
 
   const recorder = new TraceRecorder({
     promptPreview: lastUserMsg,
-    model: useLiveGemini ? modelId : `demo-sandbox (${modelId} ready)`,
+    model: useLiveLlm ? primaryCandidate.label : `demo-sandbox (${modelId} ready)`,
     routingTier: tier,
   });
 
@@ -589,9 +597,9 @@ export async function POST(req: Request) {
     emit({
       type: "run_start",
       traceId: recorder.trace.id,
-      model: useLiveGemini ? modelId : "Interactive Demo Engine",
+      model: useLiveLlm ? primaryCandidate.label : "Interactive Demo Engine",
       routingTier: tier,
-      mode: useLiveGemini ? "live_gemini" : "demo_sandbox",
+      mode: useLiveLlm ? "live_gemini" : "demo_sandbox",
     });
 
     // 1. Input Prompt-Injection Guardrail!
@@ -631,8 +639,8 @@ export async function POST(req: Request) {
       },
     };
 
-    // 2. Demo Fallback Mode when no Gemini key is set
-    if (!useLiveGemini) {
+    // 2. Demo Fallback Mode when no LLM key is set
+    if (!useLiveLlm) {
       await runDemoWorkflow({
         prompt: inputScan.sanitizedText,
         emit,
@@ -643,12 +651,20 @@ export async function POST(req: Request) {
       return;
     }
 
-    // 3. Live Gemini Multi-Step Tool-Calling Orchestration via Vercel AI SDK v7
+    // 3. Live Multi-Step Tool-Calling Orchestration via Vercel AI SDK v7 (with round-robin key rotation + failover)
     let stepCounter = 0;
     let emittedTextChars = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
     const spanDurations = new Map<string, number>();
     const savedBriefingByComp = new Map<string, unknown>();
     const queuedApprovalKeys = new Set<string>();
+    const toolsUsed = {
+      baselineSnapshot: false,
+      liveFetch: false,
+      driftFeed: false,
+      signalKb: false,
+    };
 
     const agentTools = {
       list_competitors: tool({
@@ -660,32 +676,51 @@ export async function POST(req: Request) {
       get_competitor_snapshot: tool({
         description: "Retrieve a competitor's saved baseline snapshot alongside our product profile.",
         inputSchema: getBaselineInput,
-        execute: async (args) =>
-          runWithTelemetry("get_competitor_snapshot", args, ctx, () => execGetBaseline(args)),
+        execute: async (args) => {
+          const out = await runWithTelemetry("get_competitor_snapshot", args, ctx, () => execGetBaseline(args));
+          if (out.ok) toolsUsed.baselineSnapshot = true;
+          return out;
+        },
       }),
       fetch_live_page: tool({
         description: "Fetch a public http(s) URL with SSRF blocking and indirect prompt-injection sanitization.",
         inputSchema: fetchLivePageInput,
-        execute: async (args) =>
-          runWithTelemetry(
+        execute: async (args) => {
+          const out = await runWithTelemetry(
             "fetch_live_page",
             args,
             ctx,
             () => execFetchLivePage(args, ctx),
             (r) => Boolean("blockedByGuardrail" in r && r.blockedByGuardrail)
-          ),
+          );
+          if (out.ok) {
+            if (out.source === "live_https") toolsUsed.liveFetch = true;
+            else toolsUsed.driftFeed = true;
+          }
+          return out;
+        },
       }),
       diff_competitor_changes: tool({
         description: "Compute deterministic pricing, feature, positioning, and changelog diffs versus the saved baseline.",
         inputSchema: diffCompetitorInput,
-        execute: async (args) =>
-          runWithTelemetry("diff_competitor_changes", args, ctx, () => execDiffCompetitor(args, ctx)),
+        execute: async (args) => {
+          const out = await runWithTelemetry("diff_competitor_changes", args, ctx, () => execDiffCompetitor(args, ctx));
+          if (out.ok) {
+            toolsUsed.baselineSnapshot = true;
+            if (out.diff.sourceType === "simulated_drift") toolsUsed.driftFeed = true;
+            if (out.diff.sourceType === "live_url") toolsUsed.liveFetch = true;
+          }
+          return out;
+        },
       }),
       search_competitor_signals: tool({
         description: "Search internal win/loss logs, battlecards, and pricing history (Agentic RAG with coverage feedback).",
         inputSchema: searchSignalsInput,
-        execute: async (args) =>
-          runWithTelemetry("search_competitor_signals", args, ctx, () => execSearchSignals(args)),
+        execute: async (args) => {
+          const out = await runWithTelemetry("search_competitor_signals", args, ctx, () => execSearchSignals(args));
+          if (out.results.length > 0) toolsUsed.signalKb = true;
+          return out;
+        },
       }),
       save_briefing_report: tool({
         description: "Validate with Zod and persist a structured competitive intelligence briefing report.",
@@ -700,7 +735,9 @@ export async function POST(req: Request) {
               briefing: savedBriefingByComp.get(compKey),
             };
           }
-          const out = await runWithTelemetry("save_briefing_report", args, ctx, () => execSaveBriefing(args));
+          const out = await runWithTelemetry("save_briefing_report", args, ctx, () =>
+            execSaveBriefing(args, { ...toolsUsed })
+          );
           if (out.ok) {
             savedBriefingByComp.set(compKey, out.briefing);
             emit({ type: "briefing", briefing: out.briefing });
@@ -719,7 +756,11 @@ export async function POST(req: Request) {
             () => execRegisterCompetitor(args, ctx),
             (r) => Boolean("blockedByGuardrail" in r && r.blockedByGuardrail)
           );
-          if (out.ok) emit({ type: "competitor_registered", competitor: out.competitor });
+          if (out.ok) {
+            toolsUsed.baselineSnapshot = true;
+            toolsUsed.liveFetch = true;
+            emit({ type: "competitor_registered", competitor: out.competitor, baseline: out.baseline });
+          }
           return out;
         },
       }),
@@ -772,20 +813,36 @@ export async function POST(req: Request) {
       content: idx === messages.length - 1 && m.role === "user" ? inputScan.sanitizedText : m.content,
     }));
 
-    const isTransientOverload = (err: unknown) => {
+    const isRetryableProviderError = (err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
-      return /high demand|overloaded|unavailable|503|internal error|temporarily/i.test(msg);
+      return /high demand|overloaded|unavailable|503|429|quota|rate.?limit|internal error|temporarily/i.test(msg);
     };
 
     try {
-      let inputTokens = 0;
-      let outputTokens = 0;
-      const maxAttempts = 2;
+      let summaryCutShort = false;
+      let lastErr: unknown = null;
 
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      // Try each rotated provider/key candidate in order (alternates keys across requests + fails over cleanly)
+      for (let i = 0; i < candidates.length; i++) {
+        const candidate = candidates[i];
+        let stepInTokens = 0;
+        let stepOutTokens = 0;
+        let sawFinishUsage = false;
+
         try {
+          if (i > 0) {
+            recorder.trace.model = candidate.label;
+            emit({
+              type: "run_start",
+              traceId: recorder.trace.id,
+              model: candidate.label,
+              routingTier: tier,
+              mode: "live_gemini",
+            });
+          }
+
           const result = streamText({
-            model: google(modelId),
+            model: candidate.createModel(),
             system: SYSTEM_PROMPT,
             messages: sanitizedMessages,
             tools: agentTools,
@@ -800,6 +857,15 @@ export async function POST(req: Request) {
                 stepCounter += 1;
                 emit({ type: "step_start", step: stepCounter });
                 break;
+              case "finish-step": {
+                const u = (part as { usage?: { inputTokens?: number; outputTokens?: number } }).usage;
+                if (u) {
+                  sawFinishUsage = true;
+                  stepInTokens += u.inputTokens ?? 0;
+                  stepOutTokens += u.outputTokens ?? 0;
+                }
+                break;
+              }
               case "text-delta":
                 emittedTextChars += part.text.length;
                 emit({ type: "text_delta", text: part.text });
@@ -834,25 +900,51 @@ export async function POST(req: Request) {
             }
           }
 
-          try {
-            const usage = await result.totalUsage;
-            inputTokens += usage?.inputTokens ?? 0;
-            outputTokens += usage?.outputTokens ?? 0;
-          } catch {
-            // Usage metadata unavailable (e.g. aborted stream)
+          if (sawFinishUsage) {
+            inputTokens += stepInTokens;
+            outputTokens += stepOutTokens;
+          } else {
+            try {
+              const usage = await result.totalUsage;
+              inputTokens += usage?.inputTokens ?? 0;
+              outputTokens += usage?.outputTokens ?? 0;
+            } catch {
+              // Usage metadata unavailable
+            }
           }
-          break; // succeeded cleanly
+          lastErr = null;
+          break;
         } catch (attemptErr) {
+          inputTokens += stepInTokens;
+          outputTokens += stepOutTokens;
+          lastErr = attemptErr;
           const aborted = (attemptErr as Error)?.name === "AbortError" || signal.aborted;
-          if (!aborted && attempt < maxAttempts && emittedTextChars === 0 && isTransientOverload(attemptErr)) {
-            await delay(1500, signal);
+          if (aborted) throw attemptErr;
+
+          // If we already saved a briefing card and provider spiked mid-summary, finish cleanly instead of erroring the whole run!
+          if (savedBriefingByComp.size > 0 && isRetryableProviderError(attemptErr)) {
+            summaryCutShort = true;
+            lastErr = null;
+            emit({
+              type: "text_delta",
+              text: `\n\n*(Summary was cut short due to a temporary provider spike, but all completed tool results, Briefing Cards, and approval items above are saved.)*`,
+            });
+            break;
+          }
+
+          // Fail over to the next rotated key / provider (Gemini #2 -> xAI Grok / Groq) before giving up
+          const hasNext = i + 1 < candidates.length;
+          if (hasNext && emittedTextChars === 0 && isRetryableProviderError(attemptErr)) {
+            await delay(600, signal);
             continue;
           }
           throw attemptErr;
         }
       }
 
-      if (!signal.aborted && emittedTextChars === 0) {
+      if (lastErr) throw lastErr;
+
+      if (!signal.aborted && emittedTextChars === 0 && !summaryCutShort) {
         emit({
           type: "text_delta",
           text: "Completed tool execution and generated the structured cards above. Review any queued **Human-in-the-Loop approval** cards before updating baselines or dispatching alerts.",
@@ -873,16 +965,18 @@ export async function POST(req: Request) {
       const friendlyMsg = isAbort
         ? "Generation stopped by user."
         : /429|quota|rate.?limit/i.test(errText)
-          ? "Gemini free-tier rate limit reached (HTTP 429). Wait ~30s and retry, or switch to Interactive Demo mode."
+          ? "Rate limit reached across all configured API keys (HTTP 429). Wait ~30s and retry, or toggle Demo Mode."
           : /api.?key|unauthorized|401|403/i.test(errText)
-            ? "Invalid or missing GOOGLE_GENERATIVE_AI_API_KEY. Verify your key in .env.local or Vercel Env Vars."
+            ? "Invalid or missing LLM API key. Verify your keys in .env.local or Vercel Environment Variables."
             : /not found|404/i.test(errText) && /model/i.test(errText)
-              ? `Configured model "${modelId}" was not found. Override GEMINI_MODEL in .env.local (or check Google AI Studio active Flash models).`
+              ? `Configured model "${modelId}" was not found. Override GEMINI_MODEL in .env.local (or check active models).`
               : errText;
 
       const finalTrace = await recorder.finalize({
         status: isAbort ? "stopped" : "error",
         totalSteps: stepCounter,
+        inputTokens,
+        outputTokens,
         errorMessage: friendlyMsg,
       });
       emit({ type: "trace", trace: finalTrace });

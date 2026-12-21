@@ -1,6 +1,9 @@
 # ScoutPulse — Competitive Intelligence & Change-Monitoring Agent
 
 > Built for the **Nebula9.ai Full Stack GenAI Intern Build Assignment (Dec 2026)**.
+>
+> **Live Deployment:** https://scoutpulse-4r3d.vercel.app/
+> **Demo Video:** *(Paste your 2–5 min face-cam Google Drive link here)*
 
 **ScoutPulse** helps a Product Manager continuously track competitor moves by planning multi-step investigations: loading baseline snapshots, fetching and sanitizing external pages, computing deterministic pricing/feature/positioning diffs, retrieving internal win/loss context (Agentic RAG with query-refinement hints), generating Zod-validated strategic briefings, and **pausing for human approval (HITL)** before updating baselines or dispatching stakeholder alerts.
 
@@ -9,7 +12,7 @@
 ## Key Features
 
 ### Backend & Agentic Architecture
-- **Multi-Step Tool-Calling Agent (`src/app/api/agent/route.ts`):** Orchestrated with **Vercel AI SDK v7** (`streamText`, `stepCountIs(12)`, `tool()`, `@ai-sdk/google`), with configurable **model routing** (`fast` vs `primary` tiers, defaulting to `gemini-3.5-flash-lite` after live latency benchmarking against `gemini-3.5-flash` / `gemini-3.8-flash`).
+- **Multi-Step Tool-Calling Agent (`src/app/api/agent/route.ts`):** Orchestrated with **Vercel AI SDK v7** (`streamText`, `stepCountIs(12)`, `tool()`, `@ai-sdk/google`, `@ai-sdk/openai-compatible`), with **round-robin API key rotation & provider failover** (`src/lib/llm-providers.ts`: multiple Gemini keys + optional **xAI Grok** or **Groq** fallback) and `gemini-3.5-flash-lite` as the benchmarked default.
 - **Model Context Protocol (MCP) Server:**
   - **Live Streamable HTTP endpoint** at `/api/mcp` (`POST`/`GET`/`DELETE`/`OPTIONS`) built with `@modelcontextprotocol/sdk` (`WebStandardStreamableHTTPServerTransport`, stateless mode for Vercel serverless), exposing **9 validated tools** including `register_competitor` for onboarding **any public company URL**.
   - **Local stdio server** at `src/mcp/stdio.ts` (`npm run mcp:stdio`) sharing the exact same `src/lib/tools-registry.ts` tool definitions.
@@ -18,7 +21,7 @@
   - **Direct prompt-injection blocking** on user inputs (blocks instruction-override & system-prompt exfiltration attempts before calling any tool).
   - **Indirect prompt-injection redaction** on fetched HTML (scans raw HTML *including* `<!-- comments -->` before stripping tags so hidden payloads are quarantined before entering LLM context).
   - **SSRF protection** on `fetch_live_page` (blocks `localhost`, loopback, RFC1918 private ranges, cloud metadata `169.254.169.254`, and non-http(s) protocols).
-  - **Step limit (`stepCountIs(12)`)** + graceful error recovery for HTTP 429 quota limits, invalid keys, and user aborts.
+  - **Step limit (`stepCountIs(12)`)** + graceful error recovery for HTTP 429 quota limits, invalid keys, user aborts, and mid-summary spikes (preserving already-saved Briefing Cards instead of failing the whole run).
 - **Observability (`src/lib/observability.ts`):** Step-level trace recorder capturing model tier, step count, per-tool latency, token usage, estimated cost, and guardrail triggers — displayed live in the **Observability** tab, with automatic **Langfuse** export when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are configured.
 - **Resilient Interactive Demo Mode:** If `GOOGLE_GENERATIVE_AI_API_KEY` is not set (or toggled in the UI), the app executes the **exact same real tool registry, diff engine, guardrail scanner, briefings store, and HITL approval gates** through a deterministic streaming engine so evaluators never hit a dead screen.
 
@@ -27,7 +30,7 @@
 - **Agent Transparency:** Collapsible live **Execution Trace** displaying each step, tool call, validated input/output preview, latency (`ms`), and guardrail status.
 - **Generative UI:** Structured **Briefing Cards** (comparison matrix table, threat badges, confidence pill, P0/P1/P2 recommended actions, sources) rather than raw text dumps.
 - **Human-in-the-Loop (HITL):** Both `propose_baseline_update` and `propose_digest_alert` **refuse to mutate state directly** — they queue interactive approval cards inline and in the **Approvals** tab where a reviewer can inspect diffs, add feedback, **Approve & Execute**, or **Reject**.
-- **Cross-Session Memory:** Persists chat history in `localStorage` and workspace state in `.scoutpulse-store.json` locally (with clean fallback on read-only serverless runtimes).
+- **Cross-Session Memory:** Persists chat history, Watchlist competitors, snapshots, briefings, approvals, and traces in browser `localStorage` (merged over `/api/state`), plus best-effort `.scoutpulse-store.json` / `/tmp` server storage.
 - **Interactive MCP Explorer:** **MCP Server** tab lets anyone ping `POST /api/mcp` with a real JSON-RPC 2.0 `tools/list` request and copy the client config snippet.
 
 ---
@@ -100,7 +103,7 @@
    - *Trade-off:* Serverless runtimes have read-only filesystems and execution timeouts (`maxDuration = 60`), so persistence uses in-memory `globalThis` + best-effort local JSON rather than a persistent SQLite DB.
 
 2. **Typed NDJSON Stream over `useChat` UIMessageChunk Protocol**
-   - *Choice:* Server uses Vercel AI SDK v7's `streamText` + `stepCountIs(8)` + `tool()` for orchestration, iterating `result.fullStream` into explicit typed NDJSON events (`tool_call`, `tool_result`, `guardrail`, `briefing`, `approval`, `text_delta`, `trace`).
+   - *Choice:* Server uses Vercel AI SDK v7's `streamText` + `stepCountIs(12)` + `tool()` for orchestration, iterating `result.fullStream` into explicit typed NDJSON events (`tool_call`, `tool_result`, `guardrail`, `briefing`, `approval`, `competitor_registered`, `text_delta`, `trace`).
    - *Why:* AI SDK v7 refactored UI message stream helpers (removing `toUIMessageStreamResponse`), and a small typed NDJSON contract gives full real-time control over inline Generative UI cards, HITL approval widgets, guardrail alerts, and clean `AbortController` stop handling without fragile SDK UI-part casts.
    - *Trade-off:* Slightly more client stream-parsing code (~70 lines) than a drop-in `useChat` hook.
 
@@ -116,7 +119,7 @@
 ---
 
 ## Known Limitations
-- **Ephemeral serverless storage:** On Vercel, newly approved baseline updates and traces persist per warm serverless instance (not across cold starts or multiple regions). Replacing `src/lib/store.ts` with Postgres/Supabase or Vercel KV is the natural next step for production.
+- **Serverless multi-user persistence:** On Vercel, separate lambdas do not share memory or `/tmp`. Single-browser persistence is preserved via `localStorage` merging, while a real multi-user production deployment would use **Postgres (Neon/Supabase) or Upstash Redis**.
 - **Regex-based prompt-injection guardrails:** Catches common override, exfiltration, and HTML-comment injections fast and deterministically, but sophisticated paraphrased/obfuscated attacks would require a secondary classifier LLM or dedicated firewall.
 - **Seeded competitor monitoring vs. scheduled web crawling:** Live URL fetching works on any public HTTPS page, while multi-field pricing-tier extraction is deterministic on the seeded targets and LLM-synthesized on arbitrary live URLs.
 - **No user authentication:** Intentionally omitted so assignment evaluators can test all flows immediately with zero login barrier.
@@ -142,7 +145,7 @@ I used AI coding assistance throughout design, scaffolding, and UI implementatio
 
 ## Eval Suite Results (`npm run eval`)
 
-Six deterministic checks cover the diff engine, security guardrails, Agentic RAG coverage signals, Zod schema validation, and HITL non-mutation guarantees:
+Seven deterministic checks cover the diff engine, security guardrails (including benign multi-comment HTML non-false-positive check), Agentic RAG coverage signals, Zod schema validation, HITL non-mutation guarantees, and custom URL onboarding:
 
 | Category | Test Case | Status |
 |---|---|---|
