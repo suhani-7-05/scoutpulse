@@ -48,7 +48,7 @@ export function ApprovalCard({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
                 <ShieldAlert className="h-3 w-3" />
-                Human-in-the-Loop Gate
+                Needs Your Approval (Human-in-the-Loop)
               </span>
               <StatusBadge status={approval.status} />
               <ThreatBadge level={approval.riskLevel} />
@@ -74,6 +74,9 @@ export function ApprovalCard({
 
       {isPending ? (
         <div className="mt-3 space-y-2.5">
+          <p className="text-[11px] text-amber-200/80">
+            Nothing has been changed yet — click <strong>Approve &amp; Execute</strong> to apply this, or <strong>Reject</strong> to cancel.
+          </p>
           <input
             type="text"
             value={feedback}

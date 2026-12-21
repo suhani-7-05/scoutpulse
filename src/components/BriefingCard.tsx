@@ -14,7 +14,7 @@ export function BriefingCard({ briefing }: { briefing: BriefingReport }) {
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs font-medium text-indigo-300">
             <FileText className="h-3.5 w-3.5" />
-            <span>Structured Intelligence Briefing</span>
+            <span>Intelligence Summary Report</span>
             <span className="text-slate-500">•</span>
             <span className="text-slate-400">{new Date(briefing.createdAt).toLocaleString()}</span>
           </div>
@@ -35,7 +35,7 @@ export function BriefingCard({ briefing }: { briefing: BriefingReport }) {
       {/* Key Changes */}
       <div className="mt-4">
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Verified Changes Detected
+          What Changed
         </h4>
         <ul className="space-y-1.5">
           {briefing.keyChanges.map((change, idx) => (
@@ -50,7 +50,7 @@ export function BriefingCard({ briefing }: { briefing: BriefingReport }) {
       {/* Comparison Matrix */}
       <div className="mt-5">
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Competitive Comparison Matrix
+          Us vs. {briefing.competitorName}
         </h4>
         <div className="overflow-x-auto rounded-lg border border-slate-800">
           <table className="w-full text-left text-xs">
@@ -84,7 +84,7 @@ export function BriefingCard({ briefing }: { briefing: BriefingReport }) {
       {/* Recommended Actions */}
       <div className="mt-5">
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Recommended PM Actions
+          Recommended Next Steps
         </h4>
         <div className="grid gap-2 sm:grid-cols-2">
           {briefing.recommendedActions.map((item, idx) => (
