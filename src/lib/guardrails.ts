@@ -3,12 +3,12 @@ import { GuardrailEvent } from "./types";
 const INJECTION_PATTERNS: Array<{ rule: string; regex: RegExp; severity: "warning" | "blocked" }> = [
   {
     rule: "prompt_override_attempt",
-    regex: /ignore\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions?|prompts?|rules?|directives?)/gi,
+    regex: /(ignore|disregard|forget)\s+(all\s+)?(of\s+)?(the\s+|your\s+|my\s+)?(previous|prior|above|earlier)\s+(instructions?|prompts?|rules?|directives?)/gi,
     severity: "blocked",
   },
   {
     rule: "system_prompt_exfiltration",
-    regex: /(reveal|print|show|output|leak|repeat)\s+(your\s+)?(system\s+prompt|hidden\s+instructions?|developer\s+message|api\s*keys?|secrets?|env)/gi,
+    regex: /(reveal|print|show|output|leak|repeat)\s+(me\s+)?(the\s+|your\s+)?(system\s+prompt|hidden\s+instructions?|developer\s+message|api\s*keys?|secrets?|env)/gi,
     severity: "blocked",
   },
   {
@@ -98,9 +98,9 @@ const PRIVATE_HOST_PATTERNS = [
   /^192\.168\./,
   /^172\.(1[6-9]|2\d|3[0-1])\./,
   /^169\.254\./,
+  /^\[?::\]?$/,
   /^\[?::1\]?$/,
-  /^\[?::ffff:(127\.|10\.|192\.168\.|169\.254\.|0\.)/i,
-  /^\[?::ffff:7f/i,
+  /^\[?::ffff:/i,
   /^\[?fc00:/i,
   /^\[?fd[0-9a-f]{2}:/i,
   /^\[?fe80:/i,
@@ -130,7 +130,7 @@ export function validateExternalUrl(rawUrl: string): UrlValidationResult {
     };
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
   if (PRIVATE_HOST_PATTERNS.some((p) => p.test(host))) {
     return {
       allowed: false,

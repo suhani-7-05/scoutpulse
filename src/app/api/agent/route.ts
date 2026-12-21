@@ -245,8 +245,8 @@ async function runDemoWorkflow(params: {
     const finalTrace = await recorder.finalize({
       status: "completed",
       totalSteps: step,
-      inputTokens: 420,
-      outputTokens: 165,
+      inputTokens: 0,
+      outputTokens: 0,
     });
     emit({ type: "trace", trace: finalTrace });
     emit({ type: "done", status: "completed" });
@@ -280,7 +280,7 @@ async function runDemoWorkflow(params: {
         emit({ type: "text_delta", text: chunk });
         await delay(20, signal);
       }
-      const finalTrace = await recorder.finalize({ status: "completed", totalSteps: step, inputTokens: 320, outputTokens: 120 });
+      const finalTrace = await recorder.finalize({ status: "completed", totalSteps: step, inputTokens: 0, outputTokens: 0 });
       emit({ type: "trace", trace: finalTrace });
       emit({ type: "done", status: "completed" });
       return;
@@ -365,7 +365,7 @@ async function runDemoWorkflow(params: {
       }
     }
 
-    const finalTrace = await recorder.finalize({ status: "completed", totalSteps: step, inputTokens: 890, outputTokens: 320 });
+    const finalTrace = await recorder.finalize({ status: "completed", totalSteps: step, inputTokens: 0, outputTokens: 0 });
     emit({ type: "trace", trace: finalTrace });
     emit({ type: "done", status: "completed" });
     return;
@@ -572,8 +572,8 @@ async function runDemoWorkflow(params: {
   const finalTrace = await recorder.finalize({
     status: "completed",
     totalSteps: step,
-    inputTokens: 2140,
-    outputTokens: 690,
+    inputTokens: 0,
+    outputTokens: 0,
   });
   emit({ type: "trace", trace: finalTrace });
   emit({ type: "done", status: "completed" });
@@ -893,10 +893,31 @@ export async function POST(req: Request) {
       }),
     };
 
-    const sanitizedMessages: ModelMessage[] = messages.map((m, idx) => ({
-      role: m.role,
-      content: idx === messages.length - 1 && m.role === "user" ? inputScan.sanitizedText : m.content,
-    }));
+    // Scan EVERY user message in history — drop blocked prior messages and reject if the latest is blocked.
+    const sanitizedMessages: ModelMessage[] = [];
+    for (let idx = 0; idx < messages.length; idx++) {
+      const m = messages[idx];
+      if (m.role !== "user") {
+        sanitizedMessages.push({ role: m.role, content: m.content });
+        continue;
+      }
+      const isLatest = idx === messages.length - 1;
+      if (isLatest) {
+        sanitizedMessages.push({ role: "user", content: inputScan.sanitizedText });
+        continue;
+      }
+      const scan = scanAndSanitizeText(m.content, "input");
+      if (scan.events.length > 0) {
+        recorder.addGuardrailEvents(scan.events);
+        for (const ev of scan.events) {
+          emit({ type: "guardrail", rule: ev.rule, severity: ev.severity, stage: ev.stage, detail: ev.detail });
+        }
+      }
+      if (scan.blocked) {
+        continue; // drop blocked historical user messages before calling the model
+      }
+      sanitizedMessages.push({ role: "user", content: scan.sanitizedText });
+    }
 
     const isRetryableProviderError = (err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);

@@ -381,13 +381,12 @@ export async function resolveApprovalRequest(
         });
         target.executionResult = res.ok
           ? `Dispatched digest to webhook (${res.status}) for channel ${p.channel ?? "#competitive-intel"}.`
-          : `Webhook returned HTTP ${res.status}; recorded digest locally in audit log.`;
+          : `Webhook returned HTTP ${res.status} — digest was not delivered.`;
       } catch {
-        target.executionResult = `Webhook unreachable; digest marked sent in sandbox audit log for ${p.channel ?? "#competitive-intel"}.`;
+        target.executionResult = "Webhook unreachable — digest was not delivered.";
       }
     } else {
-      const targetChannel = p.channel || "#competitive-intel";
-      target.executionResult = `Sandbox dispatch complete: approved digest published to ${targetChannel} (${(p.recipients ?? ["pm-team@company.example"]).join(", ")}).`;
+      target.executionResult = "Simulated: no webhook configured, nothing was sent externally.";
     }
   }
 
