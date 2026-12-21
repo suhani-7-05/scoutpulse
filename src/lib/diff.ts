@@ -12,8 +12,16 @@ function tierPriceLabel(tier: PricingTier): string {
 }
 
 function extractPrices(text: string): string[] {
-  const matches = text.match(/\$\d+(?:[.,]\d{1,2})?(?:\s*\/\s*(?:mo|month|yr|year|seat|user))?/gi) ?? [];
-  return [...new Set(matches.map((m) => m.replace(/\s+/g, "").toLowerCase()))].slice(0, 12);
+  // Require at least one comma in the grouped branch so "$2499" isn't truncated to "$249" by "\d{1,3}"
+  const matches = text.match(/\$\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\$\d+(?:\.\d{1,2})?/g) ?? [];
+  const normalized = matches
+    .map((m) => {
+      const numeric = Number(m.slice(1).replace(/,/g, ""));
+      if (!Number.isFinite(numeric)) return "";
+      return Number.isInteger(numeric) ? `$${numeric}` : `$${numeric.toFixed(2).replace(/0$/, "")}`;
+    })
+    .filter(Boolean);
+  return [...new Set(normalized)].slice(0, 15);
 }
 
 export function computeCompetitorDiff(params: {

@@ -202,7 +202,7 @@ export function registerCompetitor(params: {
         category: "feature",
       },
     ],
-    rawSummary: params.rawSummary.slice(0, 2500),
+    rawSummary: params.rawSummary.slice(0, 5000),
     version: 1,
   };
 

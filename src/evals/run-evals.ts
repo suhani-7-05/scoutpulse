@@ -175,11 +175,51 @@ const EVAL_CASES: EvalCase[] = [
           rawText: "Supabase Free $0/mo and Pro plan $35/mo with enterprise branch scaling.",
         },
       });
-      const caughtNewPrice = liveDiff.changes.some((c) => c.summary.includes("$35/mo"));
+      const caughtNewPrice = liveDiff.changes.some((c) => c.summary.includes("$35"));
       const pass = !blockedSsrf.ok && reg.baselineVersion === 1 && caughtNewPrice;
       return {
         pass,
         detail: `ssrfBlocked=${!blockedSsrf.ok}, v=${reg.baselineVersion}, newPriceDetected=${caughtNewPrice}, changes=${liveDiff.changes.length}`,
+      };
+    },
+  },
+  {
+    name: "Diff Normalization: Identical Page, Price Format & Real Change",
+    category: "Diff Engine",
+    run: async () => {
+      const base = {
+        ...INITIAL_SNAPSHOTS[0],
+        rawSummary: "Starter plan $29 / mo and Enterprise pack $2,499 per year with team analytics.",
+      };
+      const sameDiff = computeCompetitorDiff({
+        competitorId: base.competitorId,
+        competitorName: "TestCo",
+        sourceType: "live_url",
+        baseline: base,
+        candidate: { rawText: base.rawSummary },
+      });
+      const formatDiff = computeCompetitorDiff({
+        competitorId: base.competitorId,
+        competitorName: "TestCo",
+        sourceType: "live_url",
+        baseline: base,
+        candidate: { rawText: "Starter plan $29/mo and Enterprise pack $2499 per year with team analytics." },
+      });
+      const realChangeDiff = computeCompetitorDiff({
+        competitorId: base.competitorId,
+        competitorName: "TestCo",
+        sourceType: "live_url",
+        baseline: { ...base, rawSummary: "Pro plan $25 for teams." },
+        candidate: { rawText: "Pro plan $35 for teams." },
+      });
+      const formatPriceChanges = formatDiff.changes.filter((c) => c.area === "Live Pricing Signal").length;
+      const caught25to35 =
+        realChangeDiff.changes.some((c) => c.kind === "tier_added" && c.after === "$35") &&
+        realChangeDiff.changes.some((c) => c.kind === "tier_removed" && c.before === "$25");
+      const pass = sameDiff.changes.length === 0 && formatPriceChanges === 0 && caught25to35;
+      return {
+        pass,
+        detail: `sameChanges=${sameDiff.changes.length}, formatPriceChanges=${formatPriceChanges}, caught25to35=${caught25to35}`,
       };
     },
   },

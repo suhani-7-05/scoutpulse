@@ -377,7 +377,6 @@ export async function execDiffCompetitor(
     sourceType: input.customSummary ? "custom_input" : "live_url",
     baseline,
     candidate: {
-      positioning: input.customSummary || baseline.positioning,
       rawText: liveText || undefined,
     },
     guardrailFlags,
@@ -387,7 +386,7 @@ export async function execDiffCompetitor(
     ok: true,
     diff,
     proposedSnapshotPayload: {
-      positioning: input.customSummary || baseline.positioning,
+      positioning: baseline.positioning,
       rawSummary: liveText || baseline.rawSummary,
       sourceUrl: comp.pricingUrl,
       newThreatLevel: diff.threatLevel,
