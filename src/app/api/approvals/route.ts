@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveApprovalRequest } from "../../../lib/store";
+import { ApprovalRequestSchema } from "../../../lib/types";
 
 const DecisionSchema = z.object({
   approvalId: z.string().min(1),
   decision: z.enum(["approved", "rejected"]),
   feedback: z.string().max(400).optional(),
+  approvalSnapshot: ApprovalRequestSchema.optional(),
 });
 
 export async function POST(req: Request) {
@@ -21,7 +23,8 @@ export async function POST(req: Request) {
     const result = await resolveApprovalRequest(
       parsed.data.approvalId,
       parsed.data.decision,
-      parsed.data.feedback
+      parsed.data.feedback,
+      parsed.data.approvalSnapshot
     );
 
     if (!result.approval) {
@@ -31,7 +34,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: result.error, approval: result.approval }, { status: 409 });
     }
 
-    return NextResponse.json({ ok: true, approval: result.approval });
+    return NextResponse.json({
+      ok: true,
+      approval: result.approval,
+      updatedCompetitor: result.updatedCompetitor,
+      updatedSnapshot: result.updatedSnapshot,
+    });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : "Approval resolution failed." },

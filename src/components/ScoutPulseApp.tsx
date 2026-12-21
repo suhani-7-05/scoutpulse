@@ -344,17 +344,49 @@ export function ScoutPulseApp() {
                     ? m.briefings
                     : [...(m.briefings ?? []), incoming],
                 }));
+                setState((prev) =>
+                  prev
+                    ? { ...prev, briefings: [incoming, ...prev.briefings.filter((b) => b.id !== incoming.id)] }
+                    : prev
+                );
                 break;
               }
-              case "approval":
+              case "approval": {
+                const incoming = event.approval as ApprovalRequest;
                 patchAssistant((m) => ({
                   ...m,
-                  approvals: [...(m.approvals ?? []), event.approval as ApprovalRequest],
+                  approvals: (m.approvals ?? []).some((a) => a.id === incoming.id)
+                    ? m.approvals
+                    : [...(m.approvals ?? []), incoming],
                 }));
+                setState((prev) =>
+                  prev
+                    ? { ...prev, approvals: [incoming, ...prev.approvals.filter((a) => a.id !== incoming.id)] }
+                    : prev
+                );
                 break;
+              }
+              case "trace": {
+                const incoming = event.trace as TraceRecord | undefined;
+                if (incoming?.id) {
+                  setState((prev) =>
+                    prev
+                      ? { ...prev, traces: [incoming, ...prev.traces.filter((t) => t.id !== incoming.id)] }
+                      : prev
+                  );
+                }
+                break;
+              }
               case "competitor_registered": {
                 const comp = event.competitor as Competitor | undefined;
-                if (comp?.name) showToast(`Added "${comp.name}" to Watchlist (v1 baseline)`);
+                if (comp?.name) {
+                  showToast(`Added "${comp.name}" to Watchlist (v1 baseline)`);
+                  setState((prev) =>
+                    prev && !prev.competitors.some((c) => c.id === comp.id)
+                      ? { ...prev, competitors: [...prev.competitors, comp] }
+                      : prev
+                  );
+                }
                 void fetchState();
                 break;
               }
@@ -401,7 +433,6 @@ export function ScoutPulseApp() {
         );
         setIsStreaming(false);
         abortRef.current = null;
-        void fetchState();
       }
     },
     [fetchState, forceDemo, isStreaming, messages, showToast]
@@ -410,12 +441,23 @@ export function ScoutPulseApp() {
   const handleResolveApproval = useCallback(
     async (approvalId: string, decision: "approved" | "rejected", feedback?: string) => {
       try {
+        // Attach the approval snapshot so stateless serverless instances can execute cleanly across lambdas.
+        const snapshot =
+          state?.approvals.find((a) => a.id === approvalId) ??
+          messages.flatMap((m) => m.approvals ?? []).find((a) => a.id === approvalId);
+
         const res = await fetch("/api/approvals", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ approvalId, decision, feedback }),
+          body: JSON.stringify({ approvalId, decision, feedback, approvalSnapshot: snapshot }),
         });
-        const data = (await res.json()) as { ok: boolean; approval?: ApprovalRequest; error?: string };
+        const data = (await res.json()) as {
+          ok: boolean;
+          approval?: ApprovalRequest;
+          updatedCompetitor?: Competitor;
+          updatedSnapshot?: CompetitorSnapshot;
+          error?: string;
+        };
         if (res.status === 404) {
           setMessages((prev) =>
             prev.map((m) => ({
@@ -446,13 +488,34 @@ export function ScoutPulseApp() {
             approvals: m.approvals?.map((a) => (a.id === approvalId ? data.approval! : a)),
           }))
         );
-        await fetchState();
+
+        // Merge verified response into local state immediately so cross-lambda Vercel reads stay accurate
+        setState((prev) => {
+          if (!prev) return prev;
+          const hasApr = prev.approvals.some((a) => a.id === data.approval!.id);
+          const nextApprovals = hasApr
+            ? prev.approvals.map((a) => (a.id === data.approval!.id ? data.approval! : a))
+            : [data.approval!, ...prev.approvals];
+          const nextCompetitors = data.updatedCompetitor
+            ? prev.competitors.map((c) => (c.id === data.updatedCompetitor!.id ? data.updatedCompetitor! : c))
+            : prev.competitors;
+          const nextSnapshots = data.updatedSnapshot
+            ? [data.updatedSnapshot, ...prev.snapshots.filter((s) => s.id !== data.updatedSnapshot!.id)]
+            : prev.snapshots;
+          return {
+            ...prev,
+            approvals: nextApprovals,
+            competitors: nextCompetitors,
+            snapshots: nextSnapshots,
+          };
+        });
+
         showToast(decision === "approved" ? "Approved & executed!" : "Action rejected & logged.");
       } catch {
         showToast("Network error while processing approval. Please retry.");
       }
     },
-    [fetchState, showToast]
+    [messages, showToast, state]
   );
 
   const handleResetWorkspace = useCallback(async () => {

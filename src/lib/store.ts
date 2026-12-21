@@ -19,7 +19,7 @@ export interface StoreState {
   traces: TraceRecord[];
 }
 
-const DATA_FILE = path.join(process.cwd(), ".scoutpulse-store.json");
+const DATA_FILE = path.join(process.env.VERCEL ? "/tmp" : process.cwd(), ".scoutpulse-store.json");
 
 function createInitialState(): StoreState {
   return {
@@ -214,10 +214,21 @@ export function createApprovalRequest(req: ApprovalRequest): ApprovalRequest {
 export async function resolveApprovalRequest(
   approvalId: string,
   decision: "approved" | "rejected",
-  feedback?: string
-): Promise<{ approval: ApprovalRequest | null; error?: string }> {
+  feedback?: string,
+  fallbackApproval?: ApprovalRequest
+): Promise<{
+  approval: ApprovalRequest | null;
+  updatedCompetitor?: Competitor;
+  updatedSnapshot?: CompetitorSnapshot;
+  error?: string;
+}> {
   const store = loadState();
-  const target = store.approvals.find((a) => a.id === approvalId);
+  let target = store.approvals.find((a) => a.id === approvalId);
+  if (!target && fallbackApproval && fallbackApproval.id === approvalId) {
+    // Rehydrate safely across stateless Vercel serverless instances after Zod validation.
+    target = { ...structuredClone(fallbackApproval), status: "pending", resolvedAt: null, executionResult: null };
+    store.approvals.unshift(target);
+  }
   if (!target) return { approval: null, error: "Approval request not found." };
   if (target.status !== "pending") {
     return { approval: target, error: `Approval already ${target.status}.` };
@@ -232,6 +243,9 @@ export async function resolveApprovalRequest(
     persistState(store);
     return { approval: target };
   }
+
+  let updatedCompetitor: Competitor | undefined;
+  let updatedSnapshot: CompetitorSnapshot | undefined;
 
   // Execute consequential action ONLY after explicit human approval!
   if (target.actionType === "baseline_update") {
@@ -268,6 +282,8 @@ export async function resolveApprovalRequest(
       comp.baselineSnapshotId = newSnap.id;
       comp.lastCheckedAt = newSnap.capturedAt;
       if (p.newThreatLevel) comp.threatLevel = p.newThreatLevel;
+      updatedCompetitor = { ...comp };
+      updatedSnapshot = { ...newSnap };
       target.executionResult = `Baseline updated to v${nextVersion} for ${comp.name} (snapshot ${newSnap.id}).`;
     }
   } else if (target.actionType === "digest_alert") {
@@ -301,7 +317,7 @@ export async function resolveApprovalRequest(
   }
 
   persistState(store);
-  return { approval: target };
+  return { approval: target, updatedCompetitor, updatedSnapshot };
 }
 
 export function upsertTrace(trace: TraceRecord): void {
